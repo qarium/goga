@@ -267,7 +267,7 @@ class TestClosureGeneration:
             apply_gate_env_wrappers(stages, workflow, flow_path)
 
         wrapper = wrapper_base / "build-0-review"
-        assert wrapper.read_text() == "#!/bin/sh\nexport MODEL=opus\nexec /home/goga/bin/claude-as-claude.sh \"$@\"\n"
+        assert wrapper.read_text() == '#!/bin/sh\nexport MODEL=opus\nexec /home/goga/bin/claude-as-claude.sh "$@"\n'
 
     def test_non_claude_agent_step_closure_never_captures_credentials(
         self,
@@ -292,7 +292,9 @@ class TestClosureGeneration:
             "          MODEL: gpt\n",
         )
 
-        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-test", "ANTHROPIC_BASE_URL": "https://proxy.example"}):
+        with mock.patch.dict(
+            os.environ, {"ANTHROPIC_API_KEY": "sk-test", "ANTHROPIC_BASE_URL": "https://proxy.example"}
+        ):
             apply_gate_env_wrappers(stages, workflow, flow_path)
 
         wrapper = wrapper_base / "build-0-review"
