@@ -150,14 +150,15 @@ class TestCompileFlowMemoryContract:
         assert [f.name for f in dataclasses.fields(_MemoryEmission)] == ["block", "keys_by_id"]
 
     def test_canonical_key_order_ends_with_memory_slots(self) -> None:
-        """``reflect`` and ``memory_use`` follow ``script_timeout``; the attachment and verify slots close the list."""
-        assert _CANONICAL_KEY_ORDER[-8:] == [
+        """``reflect``/``memory_use`` follow ``script_timeout``; the budget, attachments, verify close the list."""
+        assert _CANONICAL_KEY_ORDER[-9:] == [
             "script_before",
             "script",
             "script_after",
             "script_timeout",
             "reflect",
             "memory_use",
+            "pre_completion",
             "assistants",
             "verify",
         ]

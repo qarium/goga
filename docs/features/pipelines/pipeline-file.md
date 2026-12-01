@@ -317,7 +317,7 @@ the pipeline:
 | `prompt` | string | — | The helper's instruction. |
 | `skills` | list of strings | — | The helper's own skills (delivered via the team member). |
 | `when` | `start` \| `checkpoints` \| `finish` \| `message` | **required** | When the helper engages. |
-| `gate` | bool | `false` | `true` — the verdict must pass before the stage finishes. |
+| `gate` | bool | `false` | `true` — the verdict must pass before the stage finishes. With `when: finish` the gate engages as the engine's pre-completion review round and the stage carries the computed correction budget `pre_completion.max_failures` = (gate assistants × 10) — compiled, never authored. |
 
 Every declaration resolves content — `prompt` or `skills` must be
 authored. The delivery keys `agent`, `env`, `delegate` are NOT part of

@@ -202,6 +202,15 @@ start and can message/board.
   and `collaboration.limits.max_tasks` when `delegation:` is authored; every
   generated command is additionally labeled with its bare agent id in the
   top-level `command_names` map, written only when non-empty).
+- A stage carrying at least one gate assistant (a gated `finish` attachment —
+  `gate: true` + `when: finish`, compiled to `mode: required`,
+  `trigger: pre_completion`) also carries the computed per-stage `pre_completion`
+  block: `max_failures` = (gate-assistant count × 10). The budget is always
+  computed, never authored — an authored `pre_completion` key in a stage body is
+  a goga structural error. Without the block the engine default (1) caps the
+  gate assistants at one round's worth of findings; only the pre-completion
+  participants count (advisory/ungated/checkpoints/message attachments never
+  do), and a stage with none of them emits no key.
 - The compiled flow-file is the single source of truth for the config write —
   profiles are materialized exactly for the ids the flow references.
 - goga never reads or writes `collaboration.enabled` / `AFM_COLLABORATION`; an
@@ -368,6 +377,7 @@ afm honors the following additional per-stage keys inside each stage of a flow-f
 | `buttons` | map[str]str | Per-stage note buttons — a map of "button name → prompt text". Accepted by `afm validate` (single- and multi-line values); in the current binary the key is not yet interpreted (forward-compat) — it is neither rejected nor processed. Compiled by the goga workflow layer from a `notes` instruction (`workflow.stages.<name>.notes`). |
 | `reflect` | map | Per-stage memory reflection — a map with a required `file` key (str) and an optional `mode` key (`r`/`w`/`rw`). afm treats `file` as a path INSIDE the flow's `memory.path`. Compiled by the goga workflow layer from a `reflect` instruction (`workflow.stages.<name>.reflect`, reflect method); goga materializes `mode: rw` when the authoring entry omits it. |
 | `memory_use` | *bool | Per-stage participation in the flow's memory. An unset key INHERITS the global `memory.memory_use` (afm computes `UseFor(stage) = stage.memory_use ?? memory.memory_use`), so the goga pipeline compiler emits an explicit `memory_use: false` on every unmarked stage whenever the global `memory` block is emitted. Compiled from a workflow `memory: true` instruction (alignment method). |
+| `pre_completion` | map | Per-stage pre-completion correction budget — `{max_failures: <int>}` bounds how many failed correction attempts the stage's pre-completion review rounds may process before the stage fails. Engine default `1` = one correction round per attempt. A negative or non-int `max_failures` is a parse error ("must not be negative" / "expected an integer"); the block matters only on a stage carrying `trigger: pre_completion` helpers (a `verify` gate keeps its own separate budget). Compiled by the goga pipeline compiler from the stage's gate assistants — never authored. |
 
 These keys are optional per stage; stages that do not carry them behave as before (backward compatible). goga authors `auto_approve` from its `approve: auto` workflow directive, translates its authoring `before_script`/`script`/`after_script` stage-body keys into `script_before`/`script`/`script_after`, compiles its authoring `timeout` stage directive into `script_timeout` (verbatim), and authors `auto_run: false` from a `trigger: manual` stage directive or a workflow `manual: true` instruction (never `true`; the key's absence is the norm). goga compiles its workflow `notes` instruction (map str→str) into the per-stage `buttons` field; the interpretation of the buttons belongs to afm (a separate repository) — goga only serializes the field.
 

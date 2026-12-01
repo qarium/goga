@@ -13,7 +13,7 @@ prompt, root_dir, name, description, repeat, memory, collaboration, team, stages
 Output FlowStage fields, canonical order:
 interactive, auto_approve, auto_run, command, prompt, description, buttons, agents, supervisor,
 supervisor_prompt, skills, script_before, script, script_after, script_timeout, reflect,
-memory_use, assistants, verify, <unknown A-Z>.
+memory_use, pre_completion, assistants, verify, <unknown A-Z>.
 
 Authoring key → output key (the authoring key is consumed, not passed through):
 - communication → interactive (value true/false)
@@ -276,10 +276,21 @@ declarations — into three output surfaces:
   vetoed and stage-skipped declarations never join) — omitted entirely
   when both sources are empty
 - a stage emits its `assistants` list when it carries at least one
-  effective attachment — the canonical slot after `memory_use`; within
+  effective attachment — the canonical slot after `pre_completion`; within
   the list, pipeline declarations first (authored order), then workflow
   entries (authored order); uniform across every loop-expanded copy; a
   skipped stage attaches nothing
+- a stage carrying at least one gate assistant (a gated `finish` — the
+  pre-completion review participant) also carries the computed correction
+  budget `pre_completion: {max_failures: <gate assistants × 10>}` — the
+  canonical slot between `memory_use` and `assistants`. The budget is
+  computed, never authored: an authored `pre_completion` key in a stage
+  body is a structural error ("pre_completion key is forbidden in stage
+  body; it is compiled from the stage's gate assistants"). Only the
+  pre-completion participants count (advisory, checkpoints, message, and
+  ungated `finish` attachments never do); every loop-expanded copy carries
+  the same budget; a stage with no gate assistant emits no key — a
+  gate-assistant-free workflow compiles byte-identically
 
 Compilation checks (structural errors naming the location): a name
 collision across the effective namespace (catalog, inline, pipeline

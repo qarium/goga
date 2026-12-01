@@ -12,8 +12,11 @@ The engine consumes collaboration through artifacts goga already
 produces:
 
 - the **compiled flow-file** — `collaboration: {mode: assistants}`,
-  `max_depth` when a depth is authored, the `team` list, and the stage
-  `assistants` entries;
+  `max_depth` when a depth is authored, the `team` list, the stage
+  `assistants` entries, and — on a stage carrying at least one gate
+  assistant (a gated `finish` attachment) — the computed
+  `pre_completion: {max_failures: <gate assistants × 10>}` correction
+  budget;
 - the **effective workflow** — the delivery configuration of every
   assistant (the catalog declarations, the inline declarations, and the
   extension entries addressing pipeline-declared names);

@@ -173,9 +173,10 @@ class TestCompileFlowCollaborationContract:
             compile_flow(pipeline_path, tmp_path / "flow.yml", workflow=workflow)
 
     def test_canonical_key_order_ends_with_assistants(self) -> None:
-        """``assistants`` follows ``memory_use``; the verify gate slot closes the canonical order."""
-        assert _CANONICAL_KEY_ORDER[-4:] == ["reflect", "memory_use", "assistants", "verify"]
-        assert _CANONICAL_KEY_ORDER.index("assistants") == _CANONICAL_KEY_ORDER.index("memory_use") + 1
+        """``assistants`` follows the ``pre_completion`` budget; the verify gate slot closes the order."""
+        assert _CANONICAL_KEY_ORDER[-5:] == ["reflect", "memory_use", "pre_completion", "assistants", "verify"]
+        assert _CANONICAL_KEY_ORDER.index("pre_completion") == _CANONICAL_KEY_ORDER.index("memory_use") + 1
+        assert _CANONICAL_KEY_ORDER.index("assistants") == _CANONICAL_KEY_ORDER.index("pre_completion") + 1
 
     def test_canonical_fields_accepts_assistants_fields(self) -> None:
         """``_canonical_fields`` takes the step-5 companion parameters (``assistants_fields`` among them)."""
@@ -351,12 +352,16 @@ class TestTeamAndAttachmentMaterialization:
             "  skills:\n"
             "  - code-audit\n" in text
         )
-        # The attachment entry slots after the memory/reflect keys of the stage —
-        # no skills key on the entry (the engine rejects it there).
+        # The attachment entry slots after the memory/reflect keys and the
+        # computed pre-completion budget of the stage (one gate assistant ⇒
+        # max_failures 10) — no skills key on the entry (the engine rejects it
+        # there).
         assert (
             "  reflect:\n"
             "    file: build.md\n"
             "    mode: rw\n"
+            "  pre_completion:\n"
+            "    max_failures: 10\n"
             "  assistants:\n"
             "  - profile: goga-reviewer\n"
             "    title: reviewer\n"

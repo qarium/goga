@@ -208,7 +208,7 @@ class TestCompileFlowGatesContract:
         """``verify`` is the LAST canonical slot, immediately after ``assistants``."""
         assert _CANONICAL_KEY_ORDER[-1] == "verify"
         assert _CANONICAL_KEY_ORDER.index("verify") == _CANONICAL_KEY_ORDER.index("assistants") + 1
-        assert _CANONICAL_KEY_ORDER.index("assistants") == _CANONICAL_KEY_ORDER.index("memory_use") + 1
+        assert _CANONICAL_KEY_ORDER.index("assistants") == _CANONICAL_KEY_ORDER.index("pre_completion") + 1
 
     def test_canonical_fields_accepts_verify_fields(self) -> None:
         """``_canonical_fields`` gains the trailing ``verify_fields`` parameter (default None)."""

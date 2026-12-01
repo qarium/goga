@@ -541,7 +541,11 @@ team agents** through the runner's collaboration mechanism: a top-level
 
 Workflow collaboration requires afm 2.0+ (the shipped image carries it); a
 gated `finish` attachment (`gate: true` + `when: finish`) compiles to the
-engine's `pre_completion` review round and requires afm 2.2.9+. An older
+engine's `pre_completion` review round and requires afm 2.2.9+. Such a stage
+also carries the computed correction budget `pre_completion.max_failures` =
+(the stage's gate assistants × 10) — without it the engine default (`1`) caps
+the gate assistants at one round's worth of findings. The budget is compiled,
+never authored. An older
 image predating the mechanism must be refreshed with `--update`.
 
 ```yaml
@@ -640,7 +644,7 @@ attachment parameters. Four entry forms:
 | Attachment key | Type | Default | Description |
 |----------------|------|---------|-------------|
 | `when` | `start` \| `checkpoints` \| `finish` \| `message` | not authored | When the assistant engages. `message` is the resting engagement: the engine sends no initial request — the helper waits for messages and stays attached after each answer (one turn per message). |
-| `gate` | bool | not authored | `true` — the assistant's verdict must pass (or be waived by a human) before the stage may finish; `false` is advisory. With `when: finish` the gate engages as the engine's pre-completion review round (`pre_completion`, afm 2.2.9+); an ungated `finish` keeps the final-turn engagement. |
+| `gate` | bool | not authored | `true` — the assistant's verdict must pass (or be waived by a human) before the stage may finish; `false` is advisory. With `when: finish` the gate engages as the engine's pre-completion review round (`pre_completion`, afm 2.2.9+); an ungated `finish` keeps the final-turn engagement. A gated `finish` also compiles the stage's correction budget — `pre_completion.max_failures` = (gate assistants × 10), computed, never authored. |
 | `skip` | bool | not authored | `true` ALONE — veto one pipeline-declared assistant of this stage (see [Governing pipeline-shipped assistants](#governing-pipeline-shipped-assistants)). |
 
 `when` is required on an entry that names an assistant declared in the

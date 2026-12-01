@@ -8,6 +8,7 @@ import yaml
 
 from .flow_assistant import FlowAssistant
 from .flow_document import FlowDocument
+from .flow_pre_completion import FlowPreCompletion
 from .flow_repeat import FlowRepeat
 from .flow_stage import FlowStage
 from .flow_team_member import FlowTeamMember
@@ -182,6 +183,20 @@ def _verify_step_repr(step: FlowVerifyStep) -> dict[str, object]:
     return step_repr
 
 
+def _pre_completion_repr(budget: FlowPreCompletion) -> dict[str, object]:
+    """Build a stage's ``pre_completion`` value — the ordered budget map.
+
+    Args:
+        budget: The compiled pre-completion correction budget of the stage.
+
+    Returns:
+        The ordered mapping to feed to ``yaml.dump``: ``max_failures`` as a
+        plain int scalar (no representer needed — the block rides the
+        SafeDumper defaults exactly as the memory block does).
+    """
+    return {"max_failures": budget.max_failures}
+
+
 def _verify_repr(gate: FlowVerify) -> list[dict[str, object]] | dict[str, object]:
     """Build a stage's ``verify`` value — the steps list or the ordered container map.
 
@@ -226,7 +241,8 @@ def _build_stage_repr(stage: FlowStage) -> dict[str, object]:
         ``fields`` verbatim (``agents`` wrapped in ``_FlowAgents``; multi-line
         ``script_*`` strings and multi-line ``buttons`` values wrapped in
         ``_BlockLiteralScript``; the ``buttons`` map rebuilt preserving its
-        insertion order; the ``assistants`` list rebuilt as ordered
+        insertion order; the ``pre_completion`` budget rebuilt as the ordered
+        ``max_failures`` map; the ``assistants`` list rebuilt as ordered
         per-entry mappings; the ``verify`` gate rebuilt as the steps list
         or the ordered ``steps`` + settings container), then ``depends_on``
         only when not ``None``.
@@ -247,6 +263,8 @@ def _build_stage_repr(stage: FlowStage) -> dict[str, object]:
                 note: (_BlockLiteralScript(text) if isinstance(text, str) and "\n" in text else text)
                 for note, text in value.items()
             }
+        elif key == "pre_completion" and isinstance(value, FlowPreCompletion):
+            stage_repr[key] = _pre_completion_repr(value)
         elif key == "assistants" and isinstance(value, list):
             stage_repr[key] = [_assistant_repr(entry) for entry in value]
         elif key == "verify" and isinstance(value, FlowVerify):
@@ -289,7 +307,8 @@ def serialize_flow(doc: FlowDocument) -> str:
         ``name``, ``fields`` verbatim (the ``assistants`` list rebuilt as
         ordered per-entry mappings ``profile, title, instruction, mode,
         trigger`` — no ``skills`` key; the engine strict-parses stage entries
-        and the skills travel on the ``team`` member; the ``verify`` gate
+        and the skills travel on the ``team`` member; the ``pre_completion``
+        budget rebuilt as the ordered ``max_failures`` map; the ``verify`` gate
         rebuilt as the steps list — an instance carrying no authored setting
         IS the list form — or as the ordered container ``steps`` plus the
         present settings in the fixed order ``max_failures, review_patience,

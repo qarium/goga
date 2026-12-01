@@ -46,6 +46,7 @@ _KEYS_AFTER_COMMAND = (
     "script_timeout",
     "reflect",
     "memory_use",
+    "pre_completion",
     "assistants",
     "verify",
 )

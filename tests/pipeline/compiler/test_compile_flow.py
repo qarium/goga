@@ -166,16 +166,18 @@ class TestCompileFlowContract:
         # ``auto_approve`` immediately follows ``interactive``; the script_*
         # family trails ``skills`` in authored order (before/script/after) and
         # closes with the translated ``script_timeout``, which the two memory
-        # stage keys, the attachment slot, and the verify gate slot follow.
+        # stage keys, the pre-completion budget slot, the attachment slot, and
+        # the verify gate slot follow.
         assert "auto_approve" in _CANONICAL_KEY_ORDER
         assert _CANONICAL_KEY_ORDER.index("auto_approve") == _CANONICAL_KEY_ORDER.index("interactive") + 1
-        assert _CANONICAL_KEY_ORDER[-8:] == [
+        assert _CANONICAL_KEY_ORDER[-9:] == [
             "script_before",
             "script",
             "script_after",
             "script_timeout",
             "reflect",
             "memory_use",
+            "pre_completion",
             "assistants",
             "verify",
         ]
