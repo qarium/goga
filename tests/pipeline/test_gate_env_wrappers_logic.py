@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import difflib
+import os
 import stat
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import yaml
@@ -160,6 +162,143 @@ class TestClosureGeneration:
         assert Path(first.run) != Path(second.run)
         assert Path(first.run).exists()
         assert Path(second.run).exists()
+
+    def test_claude_agent_step_closure_reinjects_withheld_credentials(
+        self,
+        tmp_path: Path,
+        wrapper_base: Path,
+    ) -> None:
+        """A claude AI step's closure re-injects the withheld pair beneath the authored env.
+
+        The engine strips exactly ``ANTHROPIC_API_KEY``/``ANTHROPIC_BASE_URL``
+        from any AI verifier whose command is not the bare alias ``claude``;
+        the closure carries the captured pair again so the env-carrying
+        reviewer authenticates, and the rebuilt step's command points at the
+        wrapper.
+        """
+        stages, workflow, flow_path, _original = _compile(
+            tmp_path,
+            "stages:\n"
+            "  build:\n"
+            "    gates:\n"
+            "      - name: review\n"
+            "        agent: claude\n"
+            "        prompt: Review.\n"
+            "        env:\n"
+            "          MODEL: opus\n",
+        )
+
+        with mock.patch.dict(
+            os.environ,
+            {"ANTHROPIC_API_KEY": "sk-test", "ANTHROPIC_BASE_URL": "https://proxy.example"},
+        ):
+            result = apply_gate_env_wrappers(stages, workflow, flow_path)
+
+        wrapper = wrapper_base / "build-0-review"
+        assert wrapper.read_text() == (
+            "#!/bin/sh\n"
+            "export ANTHROPIC_API_KEY=sk-test\n"
+            "export ANTHROPIC_BASE_URL=https://proxy.example\n"
+            "export MODEL=opus\n"
+            'exec /home/goga/bin/claude-as-claude.sh "$@"\n'
+        )
+        assert result[0].fields["verify"].steps[0].command == str(wrapper)
+
+    def test_claude_agent_step_authored_env_overrides_captured_pair(
+        self,
+        tmp_path: Path,
+        wrapper_base: Path,
+    ) -> None:
+        """An authored ``ANTHROPIC_*`` value replaces the captured one — no duplicate export line.
+
+        The per-step env layer sits above every global layer, so a key the
+        author set never rides twice in the closure.
+        """
+        stages, workflow, flow_path, _original = _compile(
+            tmp_path,
+            "stages:\n"
+            "  build:\n"
+            "    gates:\n"
+            "      - name: review\n"
+            "        agent: claude\n"
+            "        prompt: Review.\n"
+            "        env:\n"
+            "          ANTHROPIC_BASE_URL: https://own.example\n",
+        )
+
+        with mock.patch.dict(
+            os.environ,
+            {"ANTHROPIC_API_KEY": "sk-test", "ANTHROPIC_BASE_URL": "https://proxy.example"},
+        ):
+            apply_gate_env_wrappers(stages, workflow, flow_path)
+
+        wrapper = wrapper_base / "build-0-review"
+        assert wrapper.read_text() == (
+            "#!/bin/sh\n"
+            "export ANTHROPIC_API_KEY=sk-test\n"
+            "export ANTHROPIC_BASE_URL=https://own.example\n"
+            'exec /home/goga/bin/claude-as-claude.sh "$@"\n'
+        )
+
+    def test_claude_agent_step_without_pair_in_environment_skips_dead_lines(
+        self,
+        tmp_path: Path,
+        wrapper_base: Path,
+    ) -> None:
+        """A process environment lacking the pair contributes no dead export lines.
+
+        An environment that authenticates the stage agents elsewhere (no
+        ambient ``ANTHROPIC_*`` variables) needs no re-injection — the
+        closure keeps the plain authored-env shape.
+        """
+        stages, workflow, flow_path, _original = _compile(
+            tmp_path,
+            "stages:\n"
+            "  build:\n"
+            "    gates:\n"
+            "      - name: review\n"
+            "        agent: claude\n"
+            "        prompt: Review.\n"
+            "        env:\n"
+            "          MODEL: opus\n",
+        )
+
+        with mock.patch.dict(os.environ, {}, clear=True):
+            apply_gate_env_wrappers(stages, workflow, flow_path)
+
+        wrapper = wrapper_base / "build-0-review"
+        assert wrapper.read_text() == '#!/bin/sh\nexport MODEL=opus\nexec /home/goga/bin/claude-as-claude.sh "$@"\n'
+
+    def test_non_claude_agent_step_closure_never_captures_credentials(
+        self,
+        tmp_path: Path,
+        wrapper_base: Path,
+    ) -> None:
+        """A non-claude AI step's closure stays credential-free even with the pair ambient.
+
+        The engine passes a non-claude agent's own auth environment through
+        untouched, so only the ``claude`` form re-injects — this test pins the
+        capture against a live ambient pair.
+        """
+        stages, workflow, flow_path, _original = _compile(
+            tmp_path,
+            "stages:\n"
+            "  build:\n"
+            "    gates:\n"
+            "      - name: review\n"
+            "        agent: codex\n"
+            "        prompt: Review.\n"
+            "        env:\n"
+            "          MODEL: gpt\n",
+        )
+
+        with mock.patch.dict(
+            os.environ, {"ANTHROPIC_API_KEY": "sk-test", "ANTHROPIC_BASE_URL": "https://proxy.example"}
+        ):
+            apply_gate_env_wrappers(stages, workflow, flow_path)
+
+        wrapper = wrapper_base / "build-0-review"
+        assert wrapper.read_text() == '#!/bin/sh\nexport MODEL=gpt\nexec /home/goga/bin/codex-as-claude.sh "$@"\n'
 
 
 class TestVerifyStepPatch:

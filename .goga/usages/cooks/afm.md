@@ -464,7 +464,8 @@ afm supports stage-completion quality gates authored through a per-stage
 `verify` field of the flow-file: a list of check steps the stage must pass
 before it counts as done, plus optional retry-tuning settings. Facts below
 are verified against the published verify documentation
-(<https://akopichin.github.io/afm/verify/>, fetched 2026-11-09).
+(<https://akopichin.github.io/afm/verify/>, fetched 2026-11-09; the
+verifier credential rule — the AI-verify trust note — fetched 2026-12-01).
 
 Two authoring forms:
 
@@ -479,7 +480,7 @@ Step fields (both forms; one step per list entry):
 |---|---|---|
 | `name` | str | A string with ≥ 1 non-space character; empty/space-only is a parse error. The dashboard label — the engine also numbers steps as a fallback, but `name` is the reliable label. |
 | `run` | str | A shell check step — gated on the exit status. Mutually exclusive with `command`; exactly one of the two is required. |
-| `command` | str | An AI-review step. Mutually exclusive with `run`; exactly one required. An agent alias, resolved by the same command/recipe mechanism as `stage.command` — so an absolute in-container `*-as-claude.sh` wrapper path (the goga convention) is the known-good shape. |
+| `command` | str | An AI-review step. Mutually exclusive with `run`; exactly one required. An agent alias, resolved by the same command/recipe mechanism as `stage.command`. Credential rule (AI-verify trust note): the engine withholds the author's Claude credentials — exactly `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` — from an AI verifier whose command is not exactly the bare alias `claude`; a bare `claude` verifier keeps them (it needs them to authenticate), everything else (a wrapper path, an alias, a closure) carries its own auth. So for the claude CLI the bare alias is the known-good shape, while any other agent keeps the absolute in-container `*-as-claude.sh` wrapper path (the goga convention — its format conversion is required and its own auth env flows through the engine untouched). |
 | `prompt` | str | The AI step's review instruction — valid on `command` (AI) steps only. |
 | `timeout` | str (duration) | Valid on both step kinds (shell and AI). |
 
@@ -511,9 +512,11 @@ Exclusions and interplay (engine-owned — goga performs no cross-check):
 - goga authors gates in the workflow-file only — the per-stage check-step
   list (`workflow.stages.<name>.gates`) and the settings block
   (`workflow.gates`) — and compiles them one-directionally into the stage
-  `verify`: `script` → `run`, `agent` → `command` (composed into the
-  in-container wrapper path `/home/goga/bin/<agent>-as-claude.sh`, no
-  host-side resolution), `patience` → `review_patience`, `max_iterations`
+  `verify`: `script` → `run`, `agent` → `command` (composed agent-aware: the
+  `claude` agent becomes the bare alias `claude` so the engine's verifier
+  credential exception applies; every other agent becomes the in-container
+  wrapper path `/home/goga/bin/<agent>-as-claude.sh`, no host-side
+  resolution), `patience` → `review_patience`, `max_iterations`
   → `max_failures`, `fresh_correction` unchanged.
 - Authored keys only: goga materializes no settings defaults; a shell step
   without an authored `timeout` carries the goga-side product default `1h`

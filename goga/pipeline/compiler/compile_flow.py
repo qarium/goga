@@ -155,6 +155,16 @@ _APPROVE_EMIT_AUTO_APPROVE: tuple[str, ...] = ("auto", "dialog")
 # — the cell does NOT call any host-side wrapper resolver.
 _WRAPPER_PATH_TEMPLATE = "/home/goga/bin/{agent}-as-claude.sh"
 
+# The authored agent whose verify-step command composes as the bare alias, not
+# the wrapper path: the engine withholds the author's Claude credentials from
+# any AI verifier whose command is not EXACTLY ``claude``, so a wrapper-path
+# verifier of the claude CLI (an invocation-shape wrapper — no format
+# conversion) cannot authenticate. The bare alias rides the engine's own
+# credential exception; every other agent keeps the wrapper (its format
+# converter is required, and its own auth environment flows through the
+# engine untouched).
+_BARE_VERIFY_AGENT = "claude"
+
 # Loop count at and above which a stage is expanded into multiple copies.
 # ``>= _LOOP_EXPANSION_THRESHOLD`` triggers expansion (and an external
 # depends_on rewrite to the LAST expanded id); a count of ``1`` is a no-op.
@@ -1693,10 +1703,13 @@ def _verify_step_from_authored(stage_name: str, index: int, step: WorkflowGateSt
         The ``FlowVerifyStep`` mirror: a shell step carries ``run`` with the
         timeout materialized to ``"1h"`` when not authored (a goga-side
         product default, not an engine contract); an AI step carries
-        ``command`` composed from the in-container wrapper path — directly,
-        no host-side resolution, no agent-name existence check — and
-        materializes NO timeout default. ``name`` and ``prompt`` carry
-        verbatim; an authored ``timeout`` carries verbatim either way.
+        ``command`` composed agent-aware — the ``claude`` agent composes the
+        bare alias ``claude`` (the engine's credential exception for AI
+        verifiers applies only to a command that is exactly ``claude``), every
+        other agent composes the in-container wrapper path — directly, no
+        host-side resolution, no agent-name existence check — and materializes
+        NO timeout default. ``name`` and ``prompt`` carry verbatim; an
+        authored ``timeout`` carries verbatim either way.
 
     Raises:
         StructuralError: When ``step`` carries both or neither of
@@ -1732,7 +1745,9 @@ def _verify_step_from_authored(stage_name: str, index: int, step: WorkflowGateSt
 
     return FlowVerifyStep(
         name=step.name,
-        command=_WRAPPER_PATH_TEMPLATE.format(agent=step.agent),
+        command=(
+            _BARE_VERIFY_AGENT if step.agent == _BARE_VERIFY_AGENT else _WRAPPER_PATH_TEMPLATE.format(agent=step.agent)
+        ),
         timeout=step.timeout,
         prompt=step.prompt,
     )
