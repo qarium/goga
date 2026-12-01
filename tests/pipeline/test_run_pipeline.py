@@ -556,6 +556,72 @@ class TestRunPipelineGateEnvDelivery:
             '#!/bin/sh\nexport MODEL=gpt\nexec /home/goga/bin/codex-as-claude.sh "$@"\n'
         )
 
+    def test_run_pipeline_delivers_claude_gate_step_env_with_credentials(
+        self,
+        tmp_path: Path,
+        isolated_cwd: Path,
+        afm_dir: Path,
+    ) -> None:
+        """A claude gate step keeps its env delivery and authenticates — the two-step shape.
+
+        The no-env claude step compiles to the bare alias ``command: claude``
+        (the engine's verifier credential exception — the delivery touches
+        nothing); the env-carrying claude step gets its closure with the
+        captured ``ANTHROPIC_API_KEY``/``ANTHROPIC_BASE_URL`` re-injected
+        beneath the authored env, so the wrapper-path verifier that the
+        engine strips the pair from authenticates anyway.
+        """
+        import yaml
+
+        afm_dir.mkdir(parents=True)
+        workflows_dir = tmp_path / ".goga" / "workflows"
+        workflows_dir.mkdir(parents=True)
+        (workflows_dir / "deploy.yml").write_text(
+            "stages:\n"
+            "  build:\n"
+            "    gates:\n"
+            "      - name: review\n"
+            "        agent: claude\n"
+            "        prompt: Review.\n"
+            "      - name: strict-review\n"
+            "        agent: claude\n"
+            "        prompt: Review strictly.\n"
+            "        env:\n"
+            "          REVIEW_STRICTNESS: strict\n",
+        )
+
+        project_dir = tmp_path / "pipelines"
+        project_dir.mkdir()
+        (project_dir / "deploy.yml").write_text(
+            "name: Deploy\ndescription: Deploy pipeline\n---\n\n- name: build\n  title: Build\n  prompt: Build it\n",
+        )
+
+        with (
+            mock.patch.object(_run_pipeline_module, "run_flow", return_value=0),
+            mock.patch.dict(
+                os.environ,
+                {"ANTHROPIC_API_KEY": "sk-test", "ANTHROPIC_BASE_URL": "https://proxy.example"},
+            ),
+        ):
+            exit_code = run_pipeline("deploy", project_dir, tmp_path / "user_pipelines", 50321)
+
+        assert exit_code == 0
+
+        loaded = yaml.safe_load((afm_dir / "flow.yml").read_text())
+        steps = loaded["stages"][0]["verify"]
+
+        assert steps[0]["command"] == "claude"
+        review_wrapper = Path(steps[1]["command"])
+        assert review_wrapper.parent == tmp_path / "goga-gate-env"
+        assert review_wrapper.name == "build-1-strict-review"
+        assert review_wrapper.read_text() == (
+            "#!/bin/sh\n"
+            "export ANTHROPIC_API_KEY=sk-test\n"
+            "export ANTHROPIC_BASE_URL=https://proxy.example\n"
+            "export REVIEW_STRICTNESS=strict\n"
+            'exec /home/goga/bin/claude-as-claude.sh "$@"\n'
+        )
+
     def test_run_pipeline_without_gate_env_keeps_flow_byte_identical(
         self,
         tmp_path: Path,

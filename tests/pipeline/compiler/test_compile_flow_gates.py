@@ -6,8 +6,11 @@ stage-completion gate — the ``verify`` field of the flow-file —
 
 - one ``FlowVerifyStep`` per authored ``WorkflowGateStep``, in authored
   order: ``script`` → ``run`` with the timeout materialized to ``1h`` when
-  not authored; ``agent`` → ``command`` composed into the in-container
-  wrapper path (no agent-name existence check, no host-side resolution);
+  not authored; ``agent`` → ``command`` composed agent-aware — the ``claude``
+  agent composes the bare alias ``claude`` (the engine withholds the author's
+  Claude credentials from any AI verifier whose command is not exactly
+  ``claude``), every other agent composes the in-container wrapper path (no
+  agent-name existence check, no host-side resolution);
   ``name``/``prompt``/an authored ``timeout`` carried verbatim; an AI step
   materializes no timeout default;
 - the settings ride only on gated stages and only when the workflow-level
@@ -285,6 +288,34 @@ class TestCompileFlowGatesEmission:
         assert "prompt: 'Be strict.'\n" in text or "prompt: Be strict.\n" in text
         # The authored timeout rides verbatim — the shell default never fires on an AI step.
         assert "timeout: 1h" not in text
+
+    def test_ai_step_claude_agent_composes_bare_alias_command(self, tmp_path: Path) -> None:
+        """A ``claude`` AI gate step composes the bare alias — the engine's verifier credential exception.
+
+        The engine withholds the author's Claude credentials from any AI
+        verifier whose command is not exactly ``claude``, so the wrapper-path
+        form (which every other agent keeps) would never authenticate. The
+        authored env map changes nothing here — it never reaches the emission
+        (the gate wrapper delivery consumes it post-compile).
+        """
+        workflow_text = (
+            "stages:\n"
+            "  build:\n"
+            "    gates:\n"
+            "      - name: AI review\n"
+            "        agent: claude\n"
+            "        prompt: Check.\n"
+            "        env:\n"
+            "          REVIEW_STRICTNESS: strict\n"
+        )
+        _pipeline_doc, flow_doc, text = _compile(tmp_path, _BASE_STAGES, workflow_text)
+
+        build_stage = next(stage for stage in flow_doc.stages if stage.id == "build")
+
+        assert build_stage.fields["verify"].steps[0].command == "claude"
+        assert "command: claude\n" in text
+        assert "/home/goga/bin/claude-as-claude.sh" not in text
+        assert "env:" not in text
 
     def test_ai_step_materializes_no_timeout_default(self, tmp_path: Path) -> None:
         """An AI gate step without an authored timeout carries no timeout key at all."""

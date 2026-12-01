@@ -474,9 +474,14 @@ Annotations: |
   translation is one-directional into the engine vocabulary: script → run
   (a list-form script payload arrives from the parser already joined with
   newlines into one multi-line string),
-  agent → command (the authored agent name composed into the in-container
-  wrapper path /home/goga/bin/<agent>-as-claude.sh — composed directly, no
-  host-side resolution, no agent-name existence checks), patience →
+  agent → command (composed agent-aware: the authored agent name claude
+  composes the BARE ALIAS claude — the engine withholds the author's
+  Claude credentials from any AI verifier whose command is not exactly the
+  bare alias, so the wrapper of the claude CLI (an invocation-shape wrapper,
+  no format conversion) never authenticates as a verifier; every other
+  agent composes the in-container wrapper path
+  /home/goga/bin/<agent>-as-claude.sh — composed directly, no host-side
+  resolution, no agent-name existence checks), patience →
   review_patience, max_iterations → max_failures, fresh_correction unchanged;
   name, prompt, and an authored timeout pass verbatim. A shell step without an
   authored timeout carries the materialized "1h"; an AI step materializes no
