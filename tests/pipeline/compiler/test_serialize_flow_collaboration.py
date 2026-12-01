@@ -345,12 +345,7 @@ class TestSerializePreCompletion:
 
         text = serialize_flow(doc)
 
-        assert (
-            "  pre_completion:\n"
-            "    max_failures: 20\n"
-            "  assistants:\n"
-            "  - profile: goga-reviewer\n" in text
-        )
+        assert "  pre_completion:\n    max_failures: 20\n  assistants:\n  - profile: goga-reviewer\n" in text
         stage_block = text[text.index("- id: build") :]
         assert stage_block.index("  pre_completion:") < stage_block.index("  - profile: goga-reviewer")
 

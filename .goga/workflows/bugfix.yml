@@ -44,6 +44,8 @@ stages:
       - Don't research before you receive the task from user
     reflect:
       file: code-design.md
+    notes:
+      "Ask task right now": "Don`t read todo file and history for getting task"
   commit-changes:
 {{ stage_config(stages["commit-changes"]) }}
   accept-result:

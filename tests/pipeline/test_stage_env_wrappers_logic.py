@@ -575,6 +575,53 @@ class TestAssistantsInteraction:
         assert stage["command"] == wrapper
 
 
+class TestPreCompletionInteraction:
+    """The command patch and the stage ``pre_completion:`` budget of a compiled flow."""
+
+    def test_apply_stage_env_wrappers_inserts_command_before_pre_completion(
+        self,
+        tmp_path: Path,
+        wrapper_base: Path,
+    ) -> None:
+        """A stage carrying both env and a gate assistant inserts ``command`` before ``pre_completion``.
+
+        The canonical anchor order slots ``pre_completion`` between ``memory_use``
+        and ``assistants``, so the inserted ``command`` line lands before the
+        emitted budget — and the budget block and the attachment entries stay
+        byte-identical.
+        """
+        stages, workflow, flow_path, original = _compile(
+            tmp_path,
+            "assistants:\n"
+            "  reviewer:\n"
+            "    prompt: Review.\n"
+            "stages:\n"
+            "  build:\n"
+            "    env:\n"
+            '      E: "1"\n'
+            "    assistants:\n"
+            "      reviewer:\n"
+            "        gate: true\n"
+            "        when: finish\n",
+        )
+
+        result = stage_env_wrappers.apply_stage_env_wrappers(stages, workflow, "claude", flow_path)
+
+        by_id = {stage.id: stage for stage in result}
+        wrapper = str(wrapper_base / "build")
+
+        assert by_id["build"].fields["command"] == wrapper
+
+        patched_lines = flow_path.read_text().splitlines()
+
+        assert patched_lines.index(f"  command: {wrapper}") < patched_lines.index("  pre_completion:")
+        assert patched_lines.index("  pre_completion:") < patched_lines.index("  assistants:")
+        # The budget block and the attachment entries are untouched — the patch added exactly one line.
+        assert len(patched_lines) == len(original.splitlines()) + 1
+        assert "    max_failures: 10" in patched_lines
+        assert "  - profile: goga-reviewer" in patched_lines
+
+
 class TestGatesInteraction:
     """The command patch and the stage ``verify:`` gate of a compiled flow."""
 
