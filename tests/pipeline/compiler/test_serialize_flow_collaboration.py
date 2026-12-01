@@ -20,6 +20,7 @@ from goga.pipeline.compiler import (
     FlowAssistant,
     FlowCollaboration,
     FlowDocument,
+    FlowPreCompletion,
     FlowStage,
     FlowTeamMember,
     serialize_flow,
@@ -311,3 +312,60 @@ class TestSerializeCollaborationStyles:
                 "trigger": "pre_completion",
             },
         ]
+
+
+class TestSerializePreCompletion:
+    """The per-stage ``pre_completion`` budget — the ordered ``max_failures`` map."""
+
+    def test_serialize_pre_completion_ordered_map_before_assistants(self) -> None:
+        """The budget renders as ``pre_completion:\n  max_failures: N`` before the attachments."""
+        doc = FlowDocument(
+            name="n",
+            description="d",
+            stages=[
+                _stage(
+                    "build",
+                    "Build",
+                    {
+                        "agents": ["auto"],
+                        "pre_completion": FlowPreCompletion(max_failures=20),
+                        "assistants": [
+                            FlowAssistant(
+                                profile="goga-reviewer",
+                                title="reviewer",
+                                instruction="Review.",
+                                mode="required",
+                                trigger="pre_completion",
+                            ),
+                        ],
+                    },
+                ),
+            ],
+        )
+
+        text = serialize_flow(doc)
+
+        assert (
+            "  pre_completion:\n"
+            "    max_failures: 20\n"
+            "  assistants:\n"
+            "  - profile: goga-reviewer\n" in text
+        )
+        stage_block = text[text.index("- id: build") :]
+        assert stage_block.index("  pre_completion:") < stage_block.index("  - profile: goga-reviewer")
+
+    def test_serialize_pre_completion_round_trip(self) -> None:
+        """The emitted block parses back into the authored mapping."""
+        import yaml
+
+        doc = FlowDocument(
+            name="n",
+            description="d",
+            stages=[
+                _stage("build", "Build", {"pre_completion": FlowPreCompletion(max_failures=10)}),
+            ],
+        )
+
+        loaded = yaml.safe_load(serialize_flow(doc))
+
+        assert loaded["stages"][0]["pre_completion"] == {"max_failures": 10}

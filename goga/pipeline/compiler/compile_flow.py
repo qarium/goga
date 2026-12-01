@@ -23,6 +23,7 @@ from .flow_assistant import FlowAssistant
 from .flow_collaboration import FlowCollaboration
 from .flow_document import FlowDocument
 from .flow_memory import FlowMemory
+from .flow_pre_completion import FlowPreCompletion
 from .flow_repeat import FlowRepeat
 from .flow_stage import FlowStage
 from .flow_team_member import FlowTeamMember
@@ -74,7 +75,11 @@ logger = logging.getLogger(__name__)
 # emitted under the alignment method — ``True`` on a participating stage, an
 # explicit ``False`` on every non-participating one. A stage of a memory-free
 # workflow carries neither key, so pipelines without memory participation
-# compile byte-identically. ``assistants`` (list of FlowAssistant) —
+# compile byte-identically. ``pre_completion`` (FlowPreCompletion) — the
+# compiled pre-completion correction budget, present only when the stage
+# carries at least one gate assistant (a gated ``finish`` attachment — an
+# engine pre-completion review participant), so gate-assistant-free
+# workflows compile byte-identically. ``assistants`` (list of FlowAssistant) —
 # the compiled form of the workflow stage attachments, present only when
 # the stage carries a non-empty effective attachment list (uniform across
 # every loop-expanded copy), so attachment-free workflows compile
@@ -100,9 +105,19 @@ _CANONICAL_KEY_ORDER = [
     "script_timeout",
     "reflect",
     "memory_use",
+    "pre_completion",
     "assistants",
     "verify",
 ]
+
+# The fixed per-gate-assistant share of the emitted pre-completion correction
+# budget — a stage's limit materializes as (gate-assistant count times this
+# multiplier). Without the block the engine allows one correction round per
+# attempt, capping the gate assistants at one round's worth of findings; the
+# computed budget lifts that cap. Single composition site (with
+# ``_assemble_pre_completion``) — the value is never authored, never
+# materialized elsewhere.
+_PRE_COMPLETION_FAILURES_PER_GATE = 10
 
 # The fixed project-memory root of the emitted memory block. The authored
 # ``memory.path`` suffix is joined onto this root (``.goga/memory/<suffix>``);
@@ -293,7 +308,7 @@ def _inject_defaults(body: dict[str, Any], suppress_agents: bool = False) -> dic
     return out
 
 
-def _reject_authoring_output_keys(body: dict[str, Any]) -> None:
+def _reject_authoring_output_keys(body: dict[str, Any]) -> None:  # noqa: C901 — one flat guard per compiled-only key
     """Reject authoring-side stage-body keys that duplicate output-only afm fields.
 
     Args:
@@ -306,7 +321,9 @@ def _reject_authoring_output_keys(body: dict[str, Any]) -> None:
             ``auto_run`` (author ``trigger``), ``buttons`` (author the workflow
             ``notes`` instruction), ``reflect``/``memory_use`` (author the
             workflow memory instructions), ``assistants`` (author the workflow
-            stage attachments), ``gates``/``verify`` (author the workflow
+            stage attachments), ``pre_completion`` (never authored — the
+            correction budget is computed from the stage's gate assistants),
+            ``gates``/``verify`` (author the workflow
             stage gates — ``verify`` is a compiled-only key, never an
             authoring-side one) — with the message naming the authoring-side
             field.
@@ -331,6 +348,11 @@ def _reject_authoring_output_keys(body: dict[str, Any]) -> None:
 
     if "assistants" in body:
         raise StructuralError("assistants key is forbidden in stage body; use assistants in workflow.stages")
+
+    if "pre_completion" in body:
+        raise StructuralError(
+            "pre_completion key is forbidden in stage body; it is compiled from the stage's gate assistants",
+        )
 
     if "gates" in body:
         raise StructuralError("gates key is forbidden in stage body; use gates in workflow.stages")
@@ -421,6 +443,31 @@ def _assemble_memory_keys(source: dict[str, Any], memory_fields: dict[str, Any] 
     """
     if memory_fields:
         source.update(memory_fields)
+
+
+def _assemble_pre_completion(source: dict[str, Any], assistants: list[FlowAssistant] | None) -> None:
+    """Assign the stage's computed pre-completion correction budget into the output fields dict.
+
+    Args:
+        source: The REBUILT body dict (authoring keys already translated) —
+            mutated in place by the assignment (the caller's fresh dict, never
+            the caller's original parsed body).
+        assistants: The stage's resolved attachment entries (already built by
+            ``_collaboration_emission`` — the same list for every
+            loop-expanded copy of one base stage), or ``None``/empty when the
+            stage carries none. The gate assistants — the entries engaging as
+            the engine's pre-completion review (``trigger ==
+            "pre_completion"``, exactly the gated ``finish`` attachments) —
+            decide the block: ``max_failures`` materializes their count times
+            the fixed per-assistant limit. ``None``, an empty list, or a list
+            with no gate assistant assembles no key at all — without the
+            block the engine default applies and no stage of a
+            gate-assistant-free workflow is affected.
+    """
+    gate_assistants = sum(1 for entry in assistants or [] if entry.trigger == "pre_completion")
+
+    if gate_assistants:
+        source["pre_completion"] = FlowPreCompletion(max_failures=gate_assistants * _PRE_COMPLETION_FAILURES_PER_GATE)
 
 
 def _assemble_assistants(source: dict[str, Any], assistants: list[FlowAssistant] | None) -> None:
@@ -575,7 +622,10 @@ def _canonical_fields(  # noqa: PLR0913, PLR0917 — the six companion parameter
             when the stage carries none. Read-only input — assigned into the
             assembled fields by ``_assemble_assistants`` before the
             canonical-order loop (the loop deep-copies it like every other
-            field), never threaded into ``body``.
+            field), never threaded into ``body``. The same list also drives
+            ``_assemble_pre_completion``: the gate assistants (the entries
+            with ``trigger == "pre_completion"``) set the stage's computed
+            pre-completion correction budget.
         verify_fields: The compiled stage gate for this stage (already built
             by ``_gates_emission`` — the same ``FlowVerify`` for every
             loop-expanded copy of one base stage), or ``None`` when the stage
@@ -591,7 +641,10 @@ def _canonical_fields(  # noqa: PLR0913, PLR0917 — the six companion parameter
         approve directive (``auto``/``dialog``) with ``planner`` in the raw
         roles; ``auto_run`` (always ``False``) only for an effective
         ``trigger: manual``; ``buttons``/memory keys only from their function
-        arguments; ``assistants`` only from the ``assistants_fields``
+        arguments; ``pre_completion`` only from the ``assistants_fields``
+        argument (computed by ``_assemble_pre_completion`` — present only
+        when the stage carries at least one gate assistant); ``assistants``
+        only from the ``assistants_fields``
         argument; ``verify`` only from the ``verify_fields`` argument (the
         canonical LAST slot).
 
@@ -610,6 +663,9 @@ def _canonical_fields(  # noqa: PLR0913, PLR0917 — the six companion parameter
             both are output-only. Or if ``body`` carries an authoring
             ``assistants`` key — attachments are authored ONLY through the
             workflow stage attachments; ``assistants`` is output-only. Or if
+            ``body`` carries an authoring ``pre_completion`` key — the
+            correction budget is computed from the stage's gate assistants,
+            never authored. Or if
             ``body`` carries an authoring ``gates`` key or a raw ``verify`` key
             — stage gates are authored ONLY through the workflow stage gates;
             ``verify`` is a compiled-only key. Or if ``body`` carries a
@@ -719,11 +775,19 @@ def _canonical_fields(  # noqa: PLR0913, PLR0917 — the six companion parameter
     # loop so both keys land in their canonical slots after ``script_timeout``.
     _assemble_memory_keys(source, memory_fields)
 
+    # Computed pre-completion correction budget (the step-4.10 companion).
+    # The block derives from the attachment list itself — no separate
+    # argument — and is assigned by ``_assemble_pre_completion`` BEFORE the
+    # canonical-order loop so it lands in its canonical slot after
+    # ``memory_use``. The canonical-order loop below deep-copies the value
+    # like every other field.
+    _assemble_pre_completion(source, assistants_fields)
+
     # Resolved attachment entries (step 4.10). The attachment list travels as
     # a function argument — never threaded through the body (the authoring
     # prohibition above would trip on a body ``assistants`` key) — and is
     # assigned by ``_assemble_assistants`` BEFORE the canonical-order loop so
-    # it lands in its canonical slot after ``memory_use``. The
+    # it lands in its canonical slot after ``pre_completion``. The
     # canonical-order loop below deep-copies the value like every other field.
     _assemble_assistants(source, assistants_fields)
 
