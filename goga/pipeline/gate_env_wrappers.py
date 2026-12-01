@@ -1,8 +1,13 @@
-"""The ``apply_gate_env_wrappers`` routine — the per-step sh closures delivering gate env layers."""
+"""The ``apply_gate_env_wrappers`` routine — the per-step sh closures delivering gate env layers.
+
+A ``claude`` AI step's closure additionally re-injects the credential pair the
+engine withholds from any non-bare AI verifier, so the env-carrying reviewer
+authenticates the way the bare-alias form does."""
 
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shlex
 from pathlib import Path
@@ -23,6 +28,21 @@ logger = logging.getLogger(__name__)
 # under /workspace or the project directory. A module constant so the tests
 # (and only they) can relocate it.
 _GATE_WRAPPER_BASE = Path("/tmp/goga-gate-env")
+
+# The authored agent of an AI step whose closure re-injects the withheld
+# credential pair: the engine withholds the pair from any AI verifier whose
+# command is not the bare alias ``claude``, so a closure (never a bare
+# command) must carry the credentials itself to keep the verifier
+# authenticated.
+_CLAUDE_AGENT = "claude"
+
+# The credential keys the engine withholds from a non-bare AI verifier — the
+# exact pair afm documents and strips. Captured from the goga process
+# environment at closure-generation time (the container entrypoint inherits
+# the launch environment the engine itself re-distributes) and re-injected
+# beneath the authored env — a key the authored env also sets is dropped by
+# the caller, so the authored value wins and no key rides twice.
+_WITHHELD_CLAUDE_CREDENTIAL_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL")
 
 # The serialized verify-step field line at an exact indent — the patch target.
 # ``run``/``command`` is the only field the rewrite touches; the authored
@@ -90,7 +110,24 @@ def _select_gate_claims(
     return claims
 
 
-def _render_step_closure(script: str | None, agent: str | None, env: dict[str, str]) -> str:
+def _captured_claude_credentials() -> dict[str, str]:
+    """Capture the withheld credential pair from the process environment.
+
+    Returns:
+        The present subset of ``_WITHHELD_CLAUDE_CREDENTIAL_KEYS`` with the
+        process-environment values — a missing key contributes no export line
+        (an environment that authenticates the stage agents elsewhere needs
+        no re-injection here).
+    """
+    return {key: os.environ[key] for key in _WITHHELD_CLAUDE_CREDENTIAL_KEYS if key in os.environ}
+
+
+def _render_step_closure(
+    script: str | None,
+    agent: str | None,
+    env: dict[str, str],
+    credentials: dict[str, str],
+) -> str:
     """Render one gate step's sh closure: export the env, then carry the payload.
 
     Args:
@@ -100,23 +137,29 @@ def _render_step_closure(script: str | None, agent: str | None, env: dict[str, s
             script step.
         env: The step's authored env map — exported VERBATIM (no engine-key
             dropping; a gate layer sits above all global layers).
+        credentials: the re-injected credential map of a ``claude`` AI step —
+            exported beneath the authored env (an authored key never rides
+            twice: the caller drops the captured keys the authored env also
+            sets); empty for every other step form.
 
     Returns:
-        The script text: the shebang, one ``export`` line per entry (values
+        The script text: the shebang, the ``credentials`` export lines (a
+        ``claude`` AI step only), one ``export`` line per env entry (values
         shell-quoted, authored order), then the payload — the authored script
         lines as-is on a script step (the same shell, working directory, and
         exit status the engine would give the authored ``run`` value), or the
         exec of the agent's in-container wrapper forwarding ``"$@"`` on an AI
         step (the stage-env closure shape).
     """
+    credential_exports = "".join(f"export {key}={shlex.quote(value)}\n" for key, value in credentials.items())
     exports = "".join(f"export {key}={shlex.quote(value)}\n" for key, value in env.items())
 
     if script is not None:
         payload = script if script.endswith("\n") else script + "\n"
 
-        return f"#!/bin/sh\n{exports}{payload}"
+        return f"#!/bin/sh\n{credential_exports}{exports}{payload}"
 
-    return f'#!/bin/sh\n{exports}exec {shlex.quote(resolve_wrapper_path(agent))} "$@"\n'
+    return f'#!/bin/sh\n{credential_exports}{exports}exec {shlex.quote(resolve_wrapper_path(agent))} "$@"\n'
 
 
 def _patched_stage(stage: FlowStage, wrappers: dict[int, Path], authored: list[WorkflowGateStep]) -> FlowStage:
@@ -369,12 +412,15 @@ def _write_step_closures(base: Path, claims: dict[str, WorkflowStage]) -> dict[s
         env-carrying step; the file name composes the stage id, the step
         index, and the step name through the shared safe-name helper, so two
         steps of one stage never collide (step names are not unique-checked).
+        A ``claude`` AI step's closure additionally carries the captured
+        credential pair beneath its authored env.
     """
     base.mkdir(parents=True, exist_ok=True, mode=0o700)
     # mkdir(exist_ok=True) keeps the mode of an existing directory — pin it
     # so a pre-existing base never widens the closure visibility.
     base.chmod(0o700)
 
+    claude_credentials = _captured_claude_credentials()
     wrappers: dict[str, dict[int, Path]] = {}
 
     for stage_id, wstage in claims.items():
@@ -384,8 +430,13 @@ def _write_step_closures(base: Path, claims: dict[str, WorkflowStage]) -> dict[s
             if step.env is None:
                 continue
 
+            credentials = (
+                {key: value for key, value in claude_credentials.items() if key not in step.env}
+                if step.agent == _CLAUDE_AGENT
+                else {}
+            )
             path = base / _wrapper_file_name(f"{stage_id}-{index}-{step.name}")
-            _write_owner_only(path, _render_step_closure(step.script, step.agent, step.env))
+            _write_owner_only(path, _render_step_closure(step.script, step.agent, step.env, credentials))
             stage_wrappers[index] = path
 
         wrappers[stage_id] = stage_wrappers

@@ -51,6 +51,35 @@ env is not rewritten at all (byte-identical). The wrapper:
    authored `run` value), or execs the agent's in-container wrapper
    forwarding `"$@"` on an AI step (the per-stage env closure shape).
 
+### The claude credential re-injection
+
+The engine withholds the author's Claude credentials — exactly
+`ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` — from any AI verifier whose
+command is not the bare alias `claude` (the AI-verify trust note: a bare
+`claude` verifier keeps its Claude credentials; every other command carries
+its own). A closure is never a bare command, so a `claude` AI step's closure
+re-injects the pair itself: the values present in the goga process
+environment at wrapper-generation time (the container entrypoint inherits
+the launch environment the engine re-distributes) are exported BENEATH the
+authored env, keeping the env-carrying reviewer authenticated exactly like
+the bare-alias form. An env-free `claude` step needs none of this — the
+compiler emits it as the bare `command: claude` and the engine passes the
+credentials natively.
+
+Layering and hygiene:
+
+- a key the authored env also sets is not re-injected — the authored value
+  is the winner, one export line per key;
+- a key absent from the process environment contributes no export line (an
+  environment that authenticates stage agents elsewhere needs no
+  re-injection);
+- only the two withheld keys are captured — a non-claude agent's closure
+  stays credential-free because its own auth environment flows through the
+  engine untouched;
+- the pair lives only in the owner-only closure file (0o700, per-launch,
+  container-local) and never in logs or error messages — the same
+  discipline as every authored env value.
+
 Wrappers are generated per run in a container-local temp directory
 (`/tmp/goga-gate-env`, owner-only) and never touch the project directory.
 The file name composes the stage id, the step index, and the step name — the

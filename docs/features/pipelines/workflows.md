@@ -891,7 +891,7 @@ The workflow vocabulary maps one-directionally onto the engine's stage
 | `max_iterations` | `max_failures` | An authored `0` is a value, not an omission. |
 | `fresh_correction` | `fresh_correction` | Unchanged. |
 | step `script` | step `run` | A shell check step — gated on the exit status. |
-| step `agent` | step `command` | The agent name composed into the wrapper path `/home/goga/bin/<agent>-as-claude.sh` (the same template as the per-stage `agent` override; no agent-name existence check). |
+| step `agent` | step `command` | Agent-aware: `claude` → the bare alias `claude`; any other agent → the wrapper path `/home/goga/bin/<agent>-as-claude.sh` (the same template as the per-stage `agent` override; no agent-name existence check). See [Gate step env](#gate-step-env) for why. |
 | step `name` / `prompt` / `timeout` | same names | Carried verbatim. |
 | step `env` | — (no emitted key) | Never reaches the flow-file — see [Gate step env](#gate-step-env) below. |
 
@@ -1006,6 +1006,26 @@ lines on a shell step, or the exec of the agent wrapper on an AI step), and
 the step's `run`/`command` line in the written flow-file is patched to
 point at the wrapper. Every other byte of the flow-file stays untouched; a
 workflow whose gates declare no step env compiles byte-identically.
+
+One engine rule shapes the AI-step form: afm withholds the author's Claude
+credentials — exactly `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` — from
+any AI verifier whose command is not exactly the bare alias `claude` (a
+bare `claude` verifier keeps them; everything else is expected to carry
+its own auth). goga honors it both ways:
+
+- an env-free `agent: claude` step compiles to the bare `command: claude`,
+  so the engine passes the credentials natively;
+- an env-carrying `agent: claude` step gets its closure with the pair
+  re-injected: the values present in the goga process environment are
+  captured at wrapper-generation time and exported beneath the authored
+  env (a key the authored env also sets is not re-injected — the authored
+  value wins; a key absent from the environment contributes no line). The
+  pair lives only in the owner-only closure file (`/tmp/goga-gate-env`,
+  per-launch, container-local) and never in logs.
+
+Other agents (`codex`, `cursor`, `opencode`, `qwen`, custom) are unaffected:
+their wrappers are format converters their CLI needs, and their own auth
+environment reaches the verifier through the engine untouched.
 
 Keys must be legal environment variable names (POSIX shape) — anything
 else is a strict pre-run error naming the stage, the step, and the key,

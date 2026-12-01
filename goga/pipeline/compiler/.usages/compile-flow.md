@@ -226,7 +226,7 @@ Translation (authored → engine):
 | Authored | Emitted | Note |
 |----------|---------|------|
 | `script` | `run` | shell step; timeout materializes `1h` when not authored |
-| `agent` | `command` | `/home/goga/bin/<agent>-as-claude.sh` — composed directly, no existence checks |
+| `agent` | `command` | agent-aware: `claude` → the bare alias `claude` (the engine withholds the author's Claude credentials from any AI verifier whose command is not exactly the bare alias — the claude wrapper is invocation-shape, so the bare alias is protocol-equivalent and authenticates); any other agent → `/home/goga/bin/<agent>-as-claude.sh` — composed directly, no existence checks |
 | `patience` | `review_patience` | settings, authored keys only |
 | `max_iterations` | `max_failures` | settings, authored keys only |
 | `fresh_correction` | `fresh_correction` | unchanged |
@@ -255,7 +255,9 @@ Translation (authored → engine):
 - A step's authored `env` map never reaches the emission (the engine's
   verify-step schema has no `env` field) — the compiler emits an
   env-carrying step exactly like an env-free one; the pipeline run
-  coordination's gate wrapper generation delivers the env downstream.
+  coordination's gate wrapper generation delivers the env downstream (and
+  re-injects the credential pair the engine withholds from the closure form
+  of a `claude` step).
 - A gate-free workflow compiles byte-identically.
 
 ## Collaboration emission
