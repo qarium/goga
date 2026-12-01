@@ -8,7 +8,7 @@ flow-style agents, block-style skills/depends_on/top-level prompt).
 
 interactive, auto_approve, auto_run, command, prompt, description, buttons, agents,
 supervisor, supervisor_prompt, skills, script_before, script, script_after,
-script_timeout, reflect, memory_use, assistants, verify, <unknown A-Z>.
+script_timeout, reflect, memory_use, pre_completion, assistants, verify, <unknown A-Z>.
 
 The serializer does NOT reorder — canonical order is fixed at `FlowStage`
 assembly (`compile_flow`); `serialize_flow` iterates `fields` as-is.
@@ -26,6 +26,9 @@ assembly (`compile_flow`); `serialize_flow` iterates `fields` as-is.
   multi-line (the script-family pattern)
 - reflect: a block-style mapping of plain scalars (file, mode)
 - memory_use: a plain bool scalar
+- pre_completion: a block-style mapping of one plain int scalar
+  (`max_failures`) — the computed correction budget of the stage's gate
+  assistants, never authored
 - collaboration block: a block-style mapping, key order mode, max_depth;
   plain scalars; a None max_depth omitted entirely
 - team list: a block-style list; each member a block-style mapping, key
@@ -59,12 +62,17 @@ assembly (`compile_flow`); `serialize_flow` iterates `fields` as-is.
 ## Key presence
 
 Stages without auto_approve / auto_run / buttons / script_before / script /
-script_after / script_timeout / reflect / memory_use / assistants serialize
-without those keys — each appears only when its source directive is present.
+script_after / script_timeout / reflect / memory_use / pre_completion /
+assistants serialize without those keys — each appears only when its source
+directive is present.
 `auto_run` appears only for a manual-effective stage, always as
 `auto_run: false`. `buttons` appears only when the workflow supplied a
 non-empty notes instruction for the stage. Stage `assistants` appear only
-when the stage carries at least one effective attachment.
+when the stage carries at least one effective attachment. `pre_completion`
+appears only on a stage carrying at least one gate assistant (a gated
+`finish` attachment): `max_failures` = (gate-assistant count × 10), computed
+by the compiler — a stage with no gate assistant serializes without the key,
+so a gate-assistant-free workflow compiles byte-identically.
 
 A flow document without memory participation serializes without the top-level
 `memory` block and without any memory stage key — byte-identical output for

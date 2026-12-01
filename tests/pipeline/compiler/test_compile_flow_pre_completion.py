@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pytest
 from goga.pipeline.compiler import FlowPreCompletion, StructuralError, compile_flow
-from goga.pipeline.workflow import parse_workflow
+from goga.pipeline.workflow import WorkflowDocument, WorkflowExtendStage, parse_workflow
 
 # Base STAGES-format pipeline-file for the tests — two stages.
 _BASE_STAGES = (
@@ -156,6 +156,25 @@ class TestPreCompletionEmission:
         # Only the gated ``finish`` (the pre-completion participant) counts —
         # the required ``start`` gate and the advisory engagements do not.
         assert flow_doc.stages[0].fields["pre_completion"] == FlowPreCompletion(max_failures=10)
+
+    def test_budget_of_skipped_gate_assistant_stage_drops(self, tmp_path: Path) -> None:
+        """A gate-assistant stage removed by ``skip: true`` never emits the budget."""
+        _src, text = _compile(
+            tmp_path,
+            _BASE_STAGES,
+            "assistants:\n"
+            "  reviewer:\n"
+            "    prompt: Review.\n"
+            "stages:\n"
+            "  build:\n"
+            "    skip: true\n"
+            "    assistants:\n"
+            "      reviewer:\n"
+            "        gate: true\n"
+            "        when: finish\n",
+        )
+
+        assert "pre_completion" not in text
 
     def test_gate_assistant_free_stage_compiles_without_the_key(self, tmp_path: Path) -> None:
         """Attachments without a gated ``finish`` emit no budget — byte-identical stage blocks."""
@@ -298,3 +317,22 @@ class TestPreCompletionAuthoringGuard:
         assert str(excinfo.value) == (
             "pre_completion key is forbidden in stage body; it is compiled from the stage's gate assistants"
         )
+
+    def test_authored_extend_body_key_is_structural_error(self, tmp_path: Path) -> None:
+        """An embedded extend-stage body hits the same prohibition (same ``_canonical_fields`` pass)."""
+        pipeline_path = tmp_path / "pipeline.yml"
+        pipeline_path.write_text(_BASE_STAGES)
+        workflow = WorkflowDocument(
+            extend={
+                "extra": WorkflowExtendStage(
+                    after=["build"],
+                    body={"title": "Extra", "pre_completion": {"max_failures": 5}},
+                ),
+            },
+        )
+
+        with pytest.raises(
+            StructuralError,
+            match="pre_completion key is forbidden in stage body; it is compiled from the stage's gate assistants",
+        ):
+            compile_flow(pipeline_path, tmp_path / "flow.yml", workflow=workflow)

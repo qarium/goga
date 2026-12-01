@@ -37,7 +37,7 @@ when both sources are empty. Every member materializes every key:
 
 A stage of the compiled body emits an `assistants` list when it carries
 at least one effective attachment — the canonical slot after
-`memory_use`. Loop-expanded copies each carry the original stage's
+`pre_completion`. Loop-expanded copies each carry the original stage's
 attachments; a skipped stage attaches nothing. Within one stage's
 compiled list, the pipeline declarations come first (pipeline authored
 order), then the workflow entries (workflow authored order) — the same
@@ -64,6 +64,24 @@ the pipeline declarations, so a declaration from either source delivers
 its skills while a workflow inline declaration's authored skills have no
 channel: the compiler logs a WARNING naming the stage and the assistant
 (once per name) instead of dropping them silently.
+
+## The computed pre-completion budget
+
+A gated `finish` attachment (the `pre_completion` trigger) also compiles
+the stage's correction budget: `pre_completion: {max_failures: <gate-
+assistant count × 10>}` rides the stage in the canonical slot between
+`memory_use` and `assistants`. Without the block the engine allows one
+correction round per attempt, capping the gate assistants at one round's
+worth of findings — the computed budget lifts that cap.
+
+The budget is computed by the compiler, never authored — an authored
+`pre_completion` key in a stage body is a structural error. Only the
+pre-completion participants count (advisory, checkpoints, message, and
+ungated `finish` attachments never do); every loop-expanded copy carries
+the same budget; a skipped stage emits none; a stage with no gate
+assistant emits no key — a gate-assistant-free workflow compiles
+byte-identically. The budget is independent of the `verify` gate's own
+`max_failures` (a stage carrying both emits the two keys side by side).
 
 ## Origin-aware resolution
 
