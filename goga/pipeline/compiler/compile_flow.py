@@ -1682,9 +1682,7 @@ def _verify_step_from_authored(stage_name: str, index: int, step: WorkflowGateSt
     return FlowVerifyStep(
         name=step.name,
         command=(
-            _BARE_VERIFY_AGENT
-            if step.agent == _BARE_VERIFY_AGENT
-            else _WRAPPER_PATH_TEMPLATE.format(agent=step.agent)
+            _BARE_VERIFY_AGENT if step.agent == _BARE_VERIFY_AGENT else _WRAPPER_PATH_TEMPLATE.format(agent=step.agent)
         ),
         timeout=step.timeout,
         prompt=step.prompt,
