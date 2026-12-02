@@ -43,12 +43,12 @@ RUN useradd -m -s /bin/bash goga && \
     mkdir -p /home/goga/bin /home/goga/.codex /home/goga/pipeline /home/goga/.afm /home/goga/.local && \
     chown goga:goga /home/goga/bin /home/goga/.codex /home/goga/pipeline /home/goga/.afm /home/goga/.local
 
-# Root-owned venv: tool installs go through `goga install --sudo` — goga may run
-# only pip install/uninstall as root, HOME preserved so pip cache and downstream
-# discovery stay on /home/goga.
+# Root-owned venv: tool installs go through `goga install --sudo`.
+# goga may also run apt-get as root. HOME is preserved so pip cache and
+# downstream discovery stay on /home/goga.
 RUN printf '%s\n' \
       'Cmnd_Alias GOGA_PIP = /opt/goga/bin/python -m pip install *, /opt/goga/bin/python3 -m pip install *, /opt/goga/bin/python3.12 -m pip install *, /usr/local/bin/python3.12 -m pip install *, /opt/goga/bin/python -m pip uninstall -y *, /opt/goga/bin/python3 -m pip uninstall -y *, /opt/goga/bin/python3.12 -m pip uninstall -y *, /usr/local/bin/python3.12 -m pip uninstall -y *' \
-      'goga ALL=(root) NOPASSWD: GOGA_PIP' \
+      'goga ALL=(root) NOPASSWD: GOGA_PIP, /usr/bin/apt-get' \
       'Defaults:goga env_keep += "HOME"' \
       > /etc/sudoers.d/goga && \
     chmod 0440 /etc/sudoers.d/goga && \
