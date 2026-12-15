@@ -9,31 +9,58 @@ Usages:
 
 Annotations: |
   The `convention` practice is used for:
-  - working with the codebase
-  - organizing the REPL development cycle
-  - debugging and testing
-  - organizing test infrastructure
-  - understanding general development and testing principles/rules in the project
+  - Working with the codebase
+  - Organizing the REPL development cycle
+  - Debugging and testing
+  - Organizing the test infrastructure
+  - Understanding the general principles and rules of development and testing in the project
+
   Use the `click` practice to create the command.
   The command delegates business logic through `connect_logic`.
 
 ---
 
-"connect(agents: tuple[str, ...], force_overwrite: bool = False)":
+"connect(agents: tuple[str, ...], force_overwrite: bool = False, skills: tuple[Path, ...])":
   location: connect.py
   annotations: |
     CLI wrapper for the connect command. Delegates business logic to `connect_logic`.
 
-    `agents`: target AI agents (one or more, required positional argument). Supported: claude, codex, cursor, opencode, qwen
-    `force_overwrite`: allow overwriting existing skills
+    `agents`: target AI agents (optional positional argument, zero or more).
+      Supported: claude, codex, cursor, opencode, qwen. Omitted — the business
+      logic re-applies the connection to every agent registered in
+      ~/.goga/connect.yml, each with its persisted force_overwrite.
+    `force_overwrite`: allow overwriting existing skills. With no agents passed
+      it overrides the persisted values of all registered agents for the run.
+    `skills`: custom-skill source directories, one directory per repeated
+      --skills occurrence. Omitted — the recorded source list is left untouched.
 
     CLI arguments:
-    - agents: one or more AI agents (positional, required)
-    - --force-overwrite: overwrite existing skills when installing from tool packages
+    - agents: zero or more AI agents (positional, optional)
+    - --skills <dir>: custom-skill source directory (repeatable; the passed set
+      replaces the recorded source list; no existence validation on the CLI
+      side — the business logic owns validation and the exit-code contract)
+    - --force-overwrite: overwrite existing skills when installing from tool
+      packages and custom-skill sources
 
     Algorithm:
-    1. Call `connect_logic`(`agents`, `force_overwrite`)
-    2. Return exit_code
+    1. Convert `agents` to None when the tuple is empty, otherwise to a list
+    2. Convert `skills` to None when the tuple is empty, otherwise to a list of Path
+    3. Call `connect_logic` with the converted `agents`, `force_overwrite`, and `skills`
+    4. Propagate the returned exit_code
+
+    Requirements:
+    - Keep the command a thin wrapper: parsing, conversion, delegation, exit-code
+      propagation — no validation or business logic on the CLI side
+    - Collect --skills via a repeatable option; an absent option yields an empty
+      tuple, which delegates as None (the recorded source list stays untouched)
+    - Render the command docstring as the --help text per the `convention` practice
+      (concise summary line; no Args/Returns/Raises sections)
+
+    Constraints:
+    - Do not validate --skills paths on the CLI side (no click.Path existence
+      checks) — a usage error would exit with click's code 2 and break the
+      domain's exit-code contract
+    - Do not read or write ~/.goga/connect.yml from the command layer
 
 ---
 

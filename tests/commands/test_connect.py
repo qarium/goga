@@ -59,9 +59,26 @@ class TestFacadeAvailability:
         agents_param = next(p for p in connect.params if p.name == "agents")
         assert isinstance(agents_param, click.Argument)
 
-    def test_connect_agents_is_required(self) -> None:
+    def test_connect_agents_is_optional(self) -> None:
         agents_param = next(p for p in connect.params if p.name == "agents")
-        assert agents_param.required
+        assert agents_param.required is False
+
+    def test_connect_skills_param_exists(self) -> None:
+        params = {p.name for p in connect.params}
+        assert "skills" in params
+
+    def test_connect_skills_is_multiple_option(self) -> None:
+        skills_param = next(p for p in connect.params if p.name == "skills")
+        assert isinstance(skills_param, click.Option)
+        assert skills_param.multiple is True
+
+    def test_connect_skills_path_type_without_exists_check(self) -> None:
+        skills_param = next(p for p in connect.params if p.name == "skills")
+        assert isinstance(skills_param.type, click.Path)
+        # click>=8.5 renamed the path-type attribute from path_type to type
+        path_type = getattr(skills_param.type, "path_type", None) or skills_param.type.type
+        assert path_type is Path
+        assert not skills_param.type.exists
 
 
 class TestForceOverwriteContract:
@@ -217,10 +234,12 @@ class TestLogicPositive:
         assert "unsupported agent" in captured.err
         assert not (tmp_path / ".claude").exists()
 
-    def test_install_no_agents(self, tmp_path: Path) -> None:
+    def test_install_no_agents(self, tmp_path: Path, capsys) -> None:
         with mock.patch("pathlib.Path.home", return_value=tmp_path):
             exit_code = connect_handler([])
-        assert exit_code != 0
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "pass an agent explicitly" in captured.err
 
 
 class TestLogicEdgeCases:
@@ -634,3 +653,60 @@ class TestForceOverwriteLogic:
             CliRunner().invoke(app, ["connect", "claude", "--force-overwrite"])
         mock_logic.assert_called_once()
         assert mock_logic.call_args.kwargs.get("force_overwrite") is True
+
+
+class TestConnectDelegationLogic:
+    """Logical tests -- CLI delegation to connect_logic (agents/skills conversion)."""
+
+    def test_cli_no_agents_delegates_none(self, tmp_path: Path) -> None:
+        """Empty AGENTS tuple and absent --skills convert to None, None."""
+        with (
+            mock.patch("pathlib.Path.home", return_value=tmp_path),
+            mock.patch.object(_connect_module.requests, "get", return_value=_mock_requests_response()),
+            mock.patch.object(_cmd_connect_module, "connect_logic") as mock_logic,
+        ):
+            mock_logic.return_value = 0
+            result = CliRunner().invoke(app, ["connect"])
+        mock_logic.assert_called_once()
+        assert mock_logic.call_args.kwargs["agents"] is None
+        assert mock_logic.call_args.kwargs["skills"] is None
+        assert result.exit_code == 0
+
+    def test_cli_skills_option_collects_paths_in_order(self, tmp_path: Path) -> None:
+        """Repeatable --skills collects Path values in invocation order."""
+        first = tmp_path / "first-skills"
+        second = tmp_path / "second-skills"
+        with (
+            mock.patch("pathlib.Path.home", return_value=tmp_path),
+            mock.patch.object(_connect_module.requests, "get", return_value=_mock_requests_response()),
+            mock.patch.object(_cmd_connect_module, "connect_logic") as mock_logic,
+        ):
+            mock_logic.return_value = 0
+            result = CliRunner().invoke(app, ["connect", "claude", "--skills", str(first), "--skills", str(second)])
+        mock_logic.assert_called_once()
+        assert mock_logic.call_args.kwargs["skills"] == [first, second]
+        assert result.exit_code == 0
+
+    def test_cli_does_not_validate_skills_paths(self, tmp_path: Path) -> None:
+        """A nonexistent --skills path is passed through (no click usage-error 2)."""
+        with (
+            mock.patch("pathlib.Path.home", return_value=tmp_path),
+            mock.patch.object(_connect_module.requests, "get", return_value=_mock_requests_response()),
+            mock.patch.object(_cmd_connect_module, "connect_logic") as mock_logic,
+        ):
+            mock_logic.return_value = 1
+            result = CliRunner().invoke(app, ["connect", "claude", "--skills", "/definitely/missing"])
+        mock_logic.assert_called_once()
+        assert mock_logic.call_args.kwargs["skills"] == [Path("/definitely/missing")]
+        assert result.exit_code == 1
+
+    def test_cli_no_agents_real_path_emits_hint(self, tmp_path: Path) -> None:
+        """Real command path: no args + missing registry yields the business hint, exit 1."""
+        with (
+            mock.patch("pathlib.Path.home", return_value=tmp_path),
+            mock.patch.object(_connect_module.requests, "get", return_value=_mock_requests_response()),
+        ):
+            result = CliRunner().invoke(app, ["connect"])
+        assert result.exit_code == 1
+        assert "pass an agent explicitly" in result.stderr
+        assert not (tmp_path / ".goga").exists()

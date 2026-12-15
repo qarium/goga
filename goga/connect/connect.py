@@ -137,13 +137,71 @@ def _install_tool_skills(target: Path, force_overwrite: bool) -> list[str]:  # n
     return tool_skills
 
 
-def _install_central(goga_home: Path, source: Path, force_overwrite: bool) -> tuple[list[str], list[str]]:
-    """Install central assets into ``goga_home`` (Algorithm step 3), returning ``(commands, skills)``.
+def _install_custom_skills(goga_home: Path, skill_sources: list[Path], force_overwrite: bool) -> list[str]:
+    """Install custom skills from the source list into ``goga_home/skills`` (step 5.6).
+
+    Each subdirectory carrying a ``SKILL.md`` is copied as ``goga-<dirname>``
+    (never double-prefixing an existing ``goga-`` prefix), mirroring
+    ``_install_tool_skills``. A disappeared source or an entry without
+    ``SKILL.md`` is warning-only; a per-source failure skips that source's
+    remaining entries and proceeds with the next source.
+
+    Args:
+        goga_home: Central goga directory receiving the skills.
+        skill_sources: Source directories searched for skill subdirectories.
+        force_overwrite: Replace colliding skills instead of skipping them.
+
+    Returns:
+        Names of the installed custom skills, in source order.
+    """
+    installed: list[str] = []
+
+    for source_str in skill_sources:
+        source = Path(source_str)
+
+        if not source.is_dir():
+            print(f"Warning: skills source {source} no longer exists, skipping", file=sys.stderr)
+            continue
+
+        try:
+            for entry in sorted(source.iterdir()):
+                if not entry.is_dir():
+                    continue
+
+                if not (entry / "SKILL.md").is_file():
+                    print(f"Warning: {entry} has no SKILL.md, skipping", file=sys.stderr)
+                    continue
+
+                name = entry.name if entry.name.startswith("goga-") else f"goga-{entry.name}"
+                dest = goga_home / "skills" / name
+                if dest.exists():
+                    if not force_overwrite:
+                        print(f"Warning: skill {name} already exists, skipping", file=sys.stderr)
+                        continue
+                    shutil.rmtree(dest)
+
+                shutil.copytree(entry, dest)
+                installed.append(name)
+        except (OSError, shutil.Error) as e:
+            print(f"Warning: failed to install skills from {source}: {e}", file=sys.stderr)
+
+    return installed
+
+
+def _install_central(
+    goga_home: Path,
+    source: Path,
+    force_overwrite: bool,
+    skill_sources: list[Path] | None = None,
+) -> tuple[list[str], list[str]]:
+    """Install central assets into ``goga_home`` (Algorithm step 5), returning ``(commands, skills)``.
 
     Args:
         goga_home: Central goga directory receiving the assets.
         source: Source assets directory shipped with the package.
-        force_overwrite: Overwrite existing tool skills instead of skipping them.
+        force_overwrite: Overwrite existing tool and custom skills instead of skipping them.
+        skill_sources: Custom-skill source directories installed after the tool
+            skills; ``None`` installs none.
 
     Returns:
         Tuple of installed command names and sorted skill names.
@@ -151,15 +209,15 @@ def _install_central(goga_home: Path, source: Path, force_overwrite: bool) -> tu
     central_skills = goga_home / "skills"
     central_commands = goga_home / "commands"
 
-    # 3.1 — purge central goga-* skills and commands (fully recreate).
+    # 5.1 — purge central goga-* skills and commands (fully recreate).
     _cleanup_goga_skills(goga_home)
     shutil.rmtree(central_commands, ignore_errors=True)
 
-    # 3.2 — copy commands centrally (only symlinked by agents that consume commands).
+    # 5.2 — copy commands centrally (only symlinked by agents that consume commands).
     shutil.copytree(source / "commands", central_commands)
     commands = sorted(p.stem for p in central_commands.glob("*.md"))
 
-    # 3.3 — copy each source skill centrally.
+    # 5.3 — copy each source skill centrally.
     central_skills.mkdir(parents=True, exist_ok=True)
     skills: list[str] = []
     for entry in (source / "skills").iterdir():
@@ -170,11 +228,14 @@ def _install_central(goga_home: Path, source: Path, force_overwrite: bool) -> tu
         shutil.copytree(entry, dest)
         skills.append(entry.name)
 
-    # 3.4 — download DSL spec into the central goga-cell skill.
+    # 5.4 — download DSL spec into the central goga-cell skill.
     _download_dsl_spec(goga_home)
 
-    # 3.5 — install tool skills centrally.
+    # 5.5 — install tool skills centrally.
     skills.extend(_install_tool_skills(goga_home, force_overwrite))
+
+    # 5.6 — install custom skills centrally.
+    skills.extend(_install_custom_skills(goga_home, skill_sources or [], force_overwrite))
 
     return commands, sorted(skills)
 
@@ -208,7 +269,7 @@ def _purge_commands_goga(target: Path) -> None:
 
 
 def _create_agent_symlinks(agent: str, target: Path, goga_home: Path) -> None:
-    """Purge stale agent-side entries and symlink into ``goga_home`` (step 4); purge failures are hard errors.
+    """Purge stale agent-side entries and symlink into ``goga_home`` (step 6); purge failures are hard errors.
 
     Args:
         agent: Agent name deciding whether commands are symlinked.
@@ -219,43 +280,53 @@ def _create_agent_symlinks(agent: str, target: Path, goga_home: Path) -> None:
 
     target.mkdir(parents=True, exist_ok=True)
 
-    # 4.3 — pattern-matching purge of stale goga-* skills (dirs + symlinks).
+    # 6.3 — pattern-matching purge of stale goga-* skills (dirs + symlinks).
     _cleanup_goga_skills(target)
     if agent in AGENTS_WITH_COMMANDS:
         _purge_commands_goga(target)
 
-    # 4.4 — symlink every central goga-* skill into the agent dir.
+    # 6.4 — symlink every central goga-* skill into the agent dir.
     target_skills = target / "skills"
     target_skills.mkdir(parents=True, exist_ok=True)
     for entry in central_skills.iterdir():
         if entry.name.startswith("goga-") and entry.is_dir():
             _safe_symlink(target_skills / entry.name, entry)
 
-    # 4.4 — for claude, symlink commands/goga into the central commands dir.
+    # 6.4 — for claude, symlink commands/goga into the central commands dir.
     if agent in AGENTS_WITH_COMMANDS:
         target_commands = target / "commands"
         target_commands.mkdir(parents=True, exist_ok=True)
         _safe_symlink(target_commands / "goga", goga_home / "commands")
 
 
-def _write_connect_registry(goga_home: Path, agents: list[str], force_overwrite: bool) -> None:
-    """Atomically update ``~/.goga/connect.yml`` with per-agent records (step 6), preserving other agents' entries.
+def _write_connect_registry(
+    goga_home: Path,
+    agents: list[str],
+    force_overwrite: bool,
+    skill_sources: list[Path] | None = None,
+) -> None:
+    """Atomically update ``~/.goga/connect.yml`` with per-agent records (step 8), preserving other agents' entries.
+
+    A missing, malformed, or ill-shaped registry (unparsable YAML or a non-mapping
+    ``agents`` entry) is treated as empty and rewritten, mirroring the tolerant
+    ``_read_registry`` read.
 
     Args:
         goga_home: Central goga directory holding ``connect.yml``.
         agents: Agent names to record in the registry.
         force_overwrite: Flag persisted with each agent record.
+        skill_sources: Replacement source list persisted as absolute path
+            strings; ``None`` leaves the recorded list untouched.
     """
     connect_yml = goga_home / "connect.yml"
-    registry: dict = {}
-    if connect_yml.exists():
-        loaded = yaml.safe_load(connect_yml.read_text())
-        if isinstance(loaded, dict):
-            registry = loaded
-
-    registry.setdefault("agents", {})
+    registry = _read_registry(goga_home)
+    if not isinstance(registry.get("agents"), dict):
+        registry["agents"] = {}
     for agent in agents:
         registry["agents"][agent] = {"force_overwrite": force_overwrite}
+
+    if skill_sources is not None:
+        registry["skill_sources"] = [str(source) for source in skill_sources]
 
     yaml_text = yaml.dump(
         registry,
@@ -277,82 +348,276 @@ def _write_connect_registry(goga_home: Path, agents: list[str], force_overwrite:
         raise
 
 
-def _validate_agents(agents: list[str], source: Path) -> int | None:
-    """Pre-flight validation before any filesystem mutation, returning ``1`` on failure or ``None`` when valid.
+def _read_registry(goga_home: Path) -> dict:
+    """Read ``connect.yml`` into a dict, tolerating a missing or malformed registry.
+
+    Deliberately tolerant, unlike ``resync_registered_agents``' strict parse: a
+    missing file, unreadable content, invalid YAML, or a non-mapping document all
+    resolve to ``{}`` so the no-agents mode can emit its explicit hint instead of
+    a parse diagnostic.
 
     Args:
-        agents: Requested agent names; must be non-empty and supported.
-        source: Source assets directory shipped with the package.
+        goga_home: Central goga directory holding ``connect.yml``.
 
     Returns:
-        ``1`` on any validation failure, ``None`` when valid.
+        Parsed registry mapping; ``{}`` when missing or malformed.
     """
-    if not agents:
-        print("Error: at least one agent is required", file=sys.stderr)
-        return 1
+    connect_yml = goga_home / "connect.yml"
 
-    if not source.is_dir():
-        print(f"Error: agent resources not found at {source}", file=sys.stderr)
-        return 1
+    try:
+        loaded = yaml.safe_load(connect_yml.read_text())
+    except (OSError, yaml.YAMLError, UnicodeError):
+        return {}
 
-    for agent in agents:
-        try:
-            _resolve_target_dir(agent)
-        except ValueError:
-            print(f"Error: unsupported agent '{agent}'", file=sys.stderr)
-            return 1
+    if not isinstance(loaded, dict):
+        return {}
 
-    return None
+    return loaded
 
 
-def connect(agents: list[str], force_overwrite: bool = False) -> int:
-    """Install goga assets centrally into ``~/.goga/`` and symlink each agent in.
+def _resolve_explicit_plan(agents: list[str], force_overwrite: bool) -> list[tuple[str, bool]] | None:
+    """Validate explicitly requested agents and pair each with the call's force flag (step 1.1).
 
     Args:
-        agents: List of target agent names (e.g. ['claude']); must not be empty.
-        force_overwrite: Overwrite existing tool skills without prompting;
-            forwarded to the pipeline install.
+        agents: Requested agent names; every name must be supported.
+        force_overwrite: Force flag applied to every planned agent.
+
+    Returns:
+        Per-agent ``(name, force)`` plan, or ``None`` after an ``unsupported
+        agent`` diagnostic has been printed.
+    """
+    for agent in agents:
+        if agent not in AGENT_DIRS:
+            print(f"Error: unsupported agent '{agent}'", file=sys.stderr)
+            return None
+
+    return [(name, force_overwrite) for name in agents]
+
+
+def _resolve_recorded_plan(registry: dict, force_overwrite: bool) -> list[tuple[str, bool]] | None:
+    """Resolve the no-agents plan from the recorded registry (step 1.2).
+
+    A missing or empty ``agents`` map yields the explicit-agent hint; a recorded
+    but unsupported name is a pre-mutation error (corrupt registry content fails
+    fast). A passed ``force_overwrite=True`` overrides every recorded value;
+    otherwise each agent's own recorded value applies, defaulting to ``False``
+    for non-dict entries and entries missing the key.
+
+    Args:
+        registry: Parsed ``connect.yml`` content.
+        force_overwrite: When ``True``, overrides every recorded force value.
+
+    Returns:
+        Per-agent ``(name, force)`` plan in recorded order, or ``None`` after a
+        diagnostic has been printed.
+    """
+    recorded = registry.get("agents")
+    if not isinstance(recorded, dict) or not recorded:
+        print(
+            "Error: no agents are registered in ~/.goga/connect.yml — "
+            "pass an agent explicitly (e.g. goga connect claude)",
+            file=sys.stderr,
+        )
+        return None
+
+    for name in recorded:
+        if name not in AGENT_DIRS:
+            print(f"Error: unsupported agent '{name}' in connect.yml", file=sys.stderr)
+            return None
+
+    plan: list[tuple[str, bool]] = []
+    for name, entry in recorded.items():
+        if force_overwrite:
+            effective_force = True
+        elif isinstance(entry, dict):
+            effective_force = bool(entry.get("force_overwrite", False))
+        else:
+            effective_force = False
+
+        plan.append((name, effective_force))
+
+    return plan
+
+
+def _resolve_skill_sources(skills: list[Path] | None, registry: dict) -> tuple[list[Path] | None, list[Path]] | None:
+    """Resolve custom-skill sources before any filesystem mutation (step 2).
+
+    Args:
+        skills: Caller-provided source directories; ``None`` or empty keeps the
+            recorded list untouched.
+        registry: Parsed ``connect.yml`` content supplying the recorded sources.
+
+    Returns:
+        ``(sources_update, effective_sources)`` — the update sentinel is ``None``
+        when the recorded list stays untouched, otherwise the resolved absolute
+        replacement is used both for installation and persistence — or ``None``
+        after an invalid-path diagnostic has been printed. A path that cannot be
+        resolved (e.g. a symlink loop) is treated as invalid; duplicate sources
+        collapse to their first occurrence.
+    """
+    if not skills:
+        recorded = registry.get("skill_sources")
+        effective = [Path(str(source)) for source in recorded] if isinstance(recorded, list) else []
+
+        return None, effective
+
+    resolved: list[Path] = []
+
+    for path in skills:
+        try:
+            absolute = path.resolve()
+        except (OSError, RuntimeError):
+            absolute = None
+
+        if absolute is None or not absolute.is_dir():
+            print(f"Error: --skills source not found or not a directory: {path}", file=sys.stderr)
+            return None
+
+        if absolute not in resolved:
+            resolved.append(absolute)
+
+    return resolved, resolved
+
+
+def _reapply_registered_agents(goga_home: Path, plan: list[tuple[str, bool]], sources_update: list[Path] | None) -> int:
+    """Re-apply the connection to every registered agent (step 3).
+
+    Prints the re-sync banner once, pre-records a replaced skill-source list so
+    every recursive application reads it back, then recurses into one
+    explicit-mode ``connect`` per agent with that agent's effective force. The
+    loop continues past failures and returns the first non-zero result.
+
+    Args:
+        goga_home: Central goga directory holding ``connect.yml``.
+        plan: Per-agent ``(name, force)`` pairs resolved from the registry.
+        sources_update: Replacement skill-source list to pre-record, or ``None``
+            to leave the recorded list untouched.
+
+    Returns:
+        ``0`` when every agent re-applied, otherwise the first non-zero result.
+    """
+    names = ", ".join(name for name, _ in plan)
+    print(f"Re-syncing {len(plan)} registered agent(s): {names}", file=sys.stderr)
+
+    if sources_update is not None:
+        _write_connect_registry(goga_home, agents=[], force_overwrite=False, skill_sources=sources_update)
+
+    first_failure = 0
+
+    for name, effective_force in plan:
+        rc = connect(agents=[name], force_overwrite=effective_force)
+        if rc != 0 and first_failure == 0:
+            first_failure = rc
+
+    return first_failure
+
+
+def _apply_explicit(
+    goga_home: Path,
+    plan: list[tuple[str, bool]],
+    force_overwrite: bool,
+    effective_sources: list[Path],
+    sources_update: list[Path] | None,
+) -> int:
+    """Apply one explicit-mode connection (steps 4-9): install, activate, record.
+
+    Args:
+        goga_home: Central goga directory receiving the assets.
+        plan: Per-agent ``(name, force)`` pairs; explicit mode carries one force value.
+        force_overwrite: Call-level force flag forwarded to skills and pipelines.
+        effective_sources: Skill sources installed centrally this run.
+        sources_update: Replacement list persisted to the registry, or ``None``
+            to leave the recorded list untouched.
 
     Returns:
         0 on success, 1 on failure.
     """
     source = _get_source_dir()
-    error = _validate_agents(agents, source)
-    if error is not None:
-        return error
+    if not source.is_dir():
+        print(f"Error: agent resources not found at {source}", file=sys.stderr)
+        return 1
 
-    goga_home = Path.home() / ".goga"
     goga_home.mkdir(parents=True, exist_ok=True)
 
-    # Step 3 — central install.
+    # Step 5 — central install (commands, internal, DSL, tool and custom skills).
     try:
-        commands, skills = _install_central(goga_home, source, force_overwrite)
+        commands, skills = _install_central(goga_home, source, force_overwrite, skill_sources=effective_sources)
     except (OSError, shutil.Error) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
 
-    # Step 4 — per-agent purge + symlinks (symlink OSError is non-fatal).
-    for agent in agents:
-        print(f"Connecting agent: {agent}", file=sys.stderr)
-        target = _resolve_target_dir(agent)
+    # Step 6 — per-agent purge + symlinks (symlink OSError is non-fatal).
+    for name, _ in plan:
+        print(f"Connecting agent: {name}", file=sys.stderr)
+        target = _resolve_target_dir(name)
+
         try:
-            _create_agent_symlinks(agent, target, goga_home)
+            _create_agent_symlinks(name, target, goga_home)
         except (OSError, shutil.Error) as e:
             print(f"Error: {e}", file=sys.stderr)
             return 1
 
-    # Step 5 — pipelines (propagate force_overwrite; propagate exit code).
+    # Step 7 — pipelines (propagate force_overwrite; propagate exit code).
     pipelines_dir = goga_home / "pipelines"
     if install_pipelines(pipelines_dir, force_overwrite=force_overwrite) != 0:
         return 1
 
-    # Step 6 — atomic registry update.
-    _write_connect_registry(goga_home, agents, force_overwrite)
+    # Step 8 — atomic registry update.
+    agent_names = [name for name, _ in plan]
+    _write_connect_registry(goga_home, agent_names, force_overwrite, skill_sources=sources_update)
 
-    summary_commands = commands if any(a in AGENTS_WITH_COMMANDS for a in agents) else []
+    summary_commands = commands if any(name in AGENTS_WITH_COMMANDS for name, _ in plan) else []
     _print_summary(summary_commands, skills, goga_home)
 
     return 0
+
+
+def connect(agents: list[str] | None = None, force_overwrite: bool = False, skills: list[Path] | None = None) -> int:
+    """Install goga assets centrally into ``~/.goga/`` and symlink each agent in.
+
+    With no agents, the recorded connection is re-applied to every agent in
+    ``~/.goga/connect.yml`` using each agent's own recorded force flag. Custom
+    skill sources are installed centrally as ``goga-<dirname>`` skills and their
+    resolved absolute paths replace the recorded ``skill_sources`` wholesale.
+
+    Args:
+        agents: List of target agent names (e.g. ['claude']); ``None`` or empty
+            re-applies to every agent recorded in ``~/.goga/connect.yml``.
+        force_overwrite: Overwrite existing tool and custom skills; in no-agents
+            mode a passed ``True`` overrides every recorded value; forwarded to
+            the pipeline install.
+        skills: Custom-skill source directories resolved against the caller's
+            working directory; ``None`` or empty leaves the recorded list
+            untouched.
+
+    Returns:
+        0 on success, 1 on failure.
+    """
+    goga_home = Path.home() / ".goga"
+
+    # Step 1 — resolve the per-agent plan before any filesystem mutation.
+    registry = _read_registry(goga_home)
+    if agents:
+        plan = _resolve_explicit_plan(agents, force_overwrite)
+    else:
+        plan = _resolve_recorded_plan(registry, force_overwrite)
+
+    if plan is None:
+        return 1
+
+    # Step 2 — resolve custom-skill sources (still no filesystem mutation).
+    sources = _resolve_skill_sources(skills, registry)
+    if sources is None:
+        return 1
+
+    sources_update, effective_sources = sources
+
+    # Step 3 — no-agents mode: banner, optional pre-record, per-agent recursion.
+    if not agents:
+        return _reapply_registered_agents(goga_home, plan, sources_update)
+
+    # Steps 4-9 — explicit-mode application.
+    return _apply_explicit(goga_home, plan, force_overwrite, effective_sources, sources_update)
 
 
 @contextlib.contextmanager
