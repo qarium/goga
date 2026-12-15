@@ -1,0 +1,1 @@
+The `goga connect` command should be able to function without any agents being passed to it, relying instead on the `~/.goga/connect.yaml` file. We are adding a `--skills` option to the `connect` command, which takes the path to a directory containing the skills to be installed. Similar to tools, these skills will be assigned the `goga-` prefix.

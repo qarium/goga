@@ -10,6 +10,10 @@ skills or pipelines: after the change succeeds, one call rebuilds the
 central assets and the agents' symlink trees so they track the packages
 that actually remain installed.
 
+Custom-skill sources recorded in the registry are reinstalled as part of each
+re-applied connection, so the centrally installed skills track both the installed
+packages and the recorded sources.
+
 The routine is read-only towards the registry: it never writes
 `connect.yml` (the connect command is the single writer), never runs pip,
 and never installs packages.
@@ -58,6 +62,8 @@ preceding package operation succeeded.
 
 ## Side Effects
 
+- Reinstalls custom skills from the `skill_sources` recorded in the registry —
+  the central `goga-*` purge on each pass is compensated by the reinstall.
 - Rebuilds central assets under the passed goga home: purges and recreates
   `skills/goga-*`, re-downloads the DSL specification, recreates
   `pipelines/` from the packages that remain installed — removed tools'

@@ -3,18 +3,26 @@ Usages:
   requests: .goga/usages/cooks/requests.md
   beautiful_yaml: .goga/usages/cooks/beautiful_yaml.md
   connect_yml_schema: |
-    Schema for ~/.goga/connect.yml — registry of connected agents.
+    Schema for ~/.goga/connect.yml — registry of connected agents and custom-skill sources.
 
     Format:
     ```yaml
     agents:
       <agent_name>:              # one of: claude, codex, cursor, opencode, qwen
         force_overwrite: <bool>  # per-agent; persisted by connect(), read by upgrade()/install() via resync_registered_agents
+    skill_sources:               # custom-skill source directories, absolute paths
+      - /abs/path/to/skills_dir
     ```
 
     Semantics:
     - Each call to connect(agents=[...], force_overwrite=X) updates entries for listed agents only
     - Entries for agents not in the current call are preserved
+    - A non-empty skills list passed to connect() replaces skill_sources wholesale;
+      omitting it leaves the list untouched
+    - skill_sources entries are absolute paths recorded at invocation time
+      (relative paths are resolved against the caller's cwd)
+    - A source directory that no longer exists at install time stays recorded
+      and contributes no skills
     - Missing file = "no agents connected yet" (read returns empty)
     - Written atomically via tmp file + rename
 
@@ -24,88 +32,146 @@ Annotations: |
   - Organizing the REPL development cycle
   - Debugging and testing
   - Organizing the test infrastructure
-  - Understanding general development and testing principles and rules in the project
+  - Understanding the general principles and rules of development and testing in the project
 
   The registry at ~/.goga/connect.yml is the single source of truth for connected
-  agents and their per-agent force_overwrite; it has exactly one writer and is
-  consumed read-only by activation re-sync.
+  agents, their per-agent force_overwrite, and the custom-skill source directories;
+  it has exactly one writer and is consumed read-only by activation re-sync.
 
   Use `requests` library for HTTP requests (DSL spec download).
   Use `beautiful_yaml` practice for writing ~/.goga/connect.yml.
   Use `connect_yml_schema` practice for the registry's structure and semantics.
   Use shutil for centralized file copying into ~/.goga/.
   Use os.symlink / pathlib.Path.symlink_to for creating agent-side symlinks into ~/.goga/.
-  Read and parse ~/.goga/connect.yml as YAML during registry re-sync.
+  Read and parse ~/.goga/connect.yml as YAML during registry re-sync and agent-list resolution.
   Route all output through sys.stderr (click is not used).
 
 ---
 
-"connect(agents: list[str], force_overwrite: bool = False) -> exit_code:int":
+"connect(agents: list[str] | None = None, force_overwrite: bool = False, skills: list[Path] | None = None) -> exit_code:int":
   location: connect.py
   annotations: |
     Install goga skills, commands, and pipelines centrally into ~/.goga/, create symlinks
     from each agent directory into ~/.goga/, install pipeline files into ~/.goga/pipelines/,
-    and persist a per-agent connection record in ~/.goga/connect.yml.
+    and persist a per-agent connection record plus the custom-skill source list in
+    ~/.goga/connect.yml.
 
-    `agents`: list of target AI agents (required, non-empty). Supported: claude, codex, cursor, opencode, qwen
-    `force_overwrite`: allow overwriting existing skills. Defaults to False. Persisted per-agent in connect.yml.
+    `agents`: target AI agents. Supported: claude, codex, cursor, opencode, qwen.
+      Omitted or empty — re-apply the connection to every agent recorded in
+      ~/.goga/connect.yml, each with its own recorded force_overwrite.
+    `force_overwrite`: allow overwriting existing skills. Defaults to False. Persisted
+      per-agent in connect.yml. With no agents passed it overrides the recorded values
+      of all re-connected agents for the run and updates their registry entries.
+    `skills`: source directories with custom skills. Omitted or empty — the recorded
+      source list in connect.yml is left untouched. Non-empty — the list replaces the
+      recorded one; each path is resolved to absolute against the caller's current
+      working directory and must exist and be a directory.
     `exit_code`: return code (0 success, 1 error)
 
     Algorithm:
-    1. Validate that `agents` is non-empty; otherwise exit with code 1
-    2. Resolve ~/.goga/ as the central installation root; create it if missing
-    3. Install central assets into ~/.goga/{skills,commands,pipelines}:
-       3.1. Purge existing ~/.goga/skills/goga-*, ~/.goga/commands/goga (if present)
-       3.2. Copy goga/assets/commands/* → ~/.goga/commands/ (only used by agents that consume commands — claude, opencode, qwen)
-       3.3. Copy goga/assets/skills/* → ~/.goga/skills/
-       3.4. Fetch the DSL specification:
+    1. Resolve the agent set and the effective force values (no filesystem mutation):
+       1.1. `agents` non-empty — the explicit list; the passed `force_overwrite` applies
+          to every listed agent
+       1.2. `agents` omitted or empty (no-agents mode):
+          - Read the registry ~/.goga/connect.yml per `connect_yml_schema`
+          - Missing file or empty agents map — emit a hint to pass an agent explicitly
+            to sys.stderr and exit with code 1; no filesystem mutation happens
+          - Otherwise the recorded agents form the list, each with its own recorded
+            force_overwrite
+          - A passed force_overwrite=True overrides every recorded value for this run
+            and the registry entries of all re-connected agents are updated to True
+    2. Validate `skills` (still before any filesystem mutation):
+       2.1. Omitted or empty — the effective source list is the one recorded in the registry
+       2.2. Non-empty — resolve every path against the caller's current working directory;
+          a path that does not exist or is not a directory is a clean error naming the
+          path, exit code 1, nothing installed
+    3. No-agents mode execution:
+       3.1. Emit the re-sync banner "Re-syncing <N> registered agent(s): <list>" to
+          sys.stderr, of the same form as `resync_registered_agents`
+       3.2. When `skills` was passed: record the resolved absolute source list in the
+          registry (replace) before the loop, so each per-agent application reads it back
+       3.3. For each recorded agent, apply the connection flow of steps 4-8 to that
+          single agent with that agent's effective force_overwrite; continue after a
+          per-agent failure and remember the first non-zero result
+       3.4. Return 0 when every agent re-applied, otherwise the first non-zero result
+    4. Resolve ~/.goga/ as the central installation root; create it if missing.
+       The explicit-agents execution proceeds through steps 4-9 once with the full list;
+       the no-agents loop of step 3.3 applies them per recorded agent
+    5. Install central assets into ~/.goga/{skills,commands,pipelines}:
+       5.1. Purge existing ~/.goga/skills/goga-*, ~/.goga/commands/goga (if present)
+       5.2. Copy goga/assets/commands/* → ~/.goga/commands/ (only used by agents that
+          consume commands — claude, opencode, qwen)
+       5.3. Copy goga/assets/skills/* → ~/.goga/skills/
+       5.4. Fetch the DSL specification:
           - URL: https://raw.githubusercontent.com/qarium/codemanifest/refs/heads/0.0.x/specs/en.md
           - HTTP GET via `requests`
           - Write response to ~/.goga/skills/goga-cell/dsl.md
           - On network failure, exit with code 1
-       3.5. Install skills from goga_tool_* packages:
+       5.5. Install skills from goga_tool_* packages:
           - Discover via importlib.metadata.packages_distributions()
-          - For each goga_tool_<tool_name>: validate <package>/skills/<tool_name>/SKILL.md exists;
-            copy <package>/skills/* into ~/.goga/skills/ with goga-tool- prefix
+          - For each goga_tool_<tool_name>: validate <package>/skills/<tool_name>/SKILL.md
+            exists; copy <package>/skills/* into ~/.goga/skills/ with goga-tool- prefix
           - Conflict resolution: skip-with-warning when force_overwrite=False, overwrite when True
-    4. For each agent in `agents`:
-       4.1. Emit a diagnostic line "Connecting agent: <name>" to sys.stderr so the
-          user can tell which agent is being processed (used by both direct
-          connect and the re-sync loop in `resync_registered_agents`)
-       4.2. Resolve the agent's target directory:
+       5.6. Install custom skills from the effective source list:
+          - For each source directory: when it no longer exists, emit a warning to
+            sys.stderr, contribute no skills, leave the exit code and the registry
+            record unchanged
+          - Each immediate subdirectory containing SKILL.md is one skill, installed
+            centrally as ~/.goga/skills/goga-<dirname>; a name already starting with
+            goga- is not double-prefixed
+          - An immediate subdirectory without SKILL.md is skipped with a warning; a
+            source directory containing no valid skills at all is likewise warning-only
+          - Conflict resolution: a name collision with an internal, tool, or other
+            custom skill is skipped with a warning unless force_overwrite is in effect,
+            in which case the existing skill is overwritten
+    6. For each agent in the resolved list:
+       6.1. Emit a diagnostic line "Connecting agent: <name>" to sys.stderr so the user
+          can tell which agent is being processed (used by direct connect and the
+          re-apply loops)
+       6.2. Resolve the agent's target directory:
           - claude → ~/.claude/
           - codex → ~/.codex/
           - cursor → ~/.cursor/
           - opencode → ~/.config/opencode/
           - qwen → ~/.qwen/
-       4.3. Pattern-matching purge of stale installations at symlink targets:
+       6.3. Pattern-matching purge of stale installations at symlink targets:
           - Scan ~/.<agent>/skills/ for entries matching goga-* naming pattern
             (both real directories AND stale symlinks); delete all matches
-          - For claude, opencode, and qwen: also scan and delete ~/.<agent>/commands/goga if it exists
-            as a real directory or stale symlink
-       4.4. Create symlinks (after purge in 4.3, targets are clean):
-          - For each ~/.goga/skills/goga-* entry: create symlink
-            ~/.<agent>/skills/<basename> → ~/.goga/skills/<basename>
+          - For claude, opencode, and qwen: also scan and delete ~/.<agent>/commands/goga
+            if it exists as a real directory or stale symlink
+       6.4. Create symlinks (after purge in 6.3, targets are clean):
+          - For each ~/.goga/skills/goga-* entry (internal, tool, and custom alike):
+            create symlink ~/.<agent>/skills/<basename> → ~/.goga/skills/<basename>
           - For claude, opencode, and qwen: also create ~/.<agent>/commands/goga → ~/.goga/commands
-       4.5. On symlink creation failure (existing real dir not purged, Windows privilege error):
-          - Emit clear message to stderr, do not corrupt existing state, continue with other agents
-    5. Install pipelines by calling `install_pipelines` with target ~/.goga/pipelines/ and force_overwrite propagated
-       (executed once after all agents; pipelines are shared)
-    6. Update ~/.goga/connect.yml registry via the `beautiful_yaml` and `connect_yml_schema` practices:
-       6.1. Read existing connect.yml if present; otherwise start with empty dict
-       6.2. For each agent in `agents`: set/replace entry {<agent>: {force_overwrite: <force_overwrite value>}}
-       6.3. Preserve entries for agents not in the current call
-       6.4. Write atomically (tmp file + rename)
-    7. Return 0 if all agents processed and install_pipelines succeeded; otherwise 1
-       (the exit_code of `install_pipelines` MUST be propagated: if install_pipelines returns 1, connect returns 1)
+       6.5. On symlink creation failure (existing real dir not purged, Windows privilege
+          error): emit clear message to stderr, do not corrupt existing state, continue
+          with other agents
+    7. Install pipelines by calling `install_pipelines` with target ~/.goga/pipelines/
+       and force_overwrite propagated (executed once after all agents; pipelines are shared)
+    8. Update ~/.goga/connect.yml registry via the `beautiful_yaml` and `connect_yml_schema`
+       practices:
+       8.1. Read existing connect.yml if present; otherwise start with empty dict
+       8.2. For each agent in the resolved list: set/replace entry
+          {<agent>: {force_overwrite: <effective value>}}
+       8.3. Preserve entries for agents not in the current call
+       8.4. When `skills` was passed (non-empty): set skill_sources to the resolved
+          absolute paths, replacing the recorded list; otherwise leave skill_sources untouched
+       8.5. Write atomically (tmp file + rename)
+    9. Return 0 if all agents processed and install_pipelines succeeded; otherwise 1
+       (the exit_code of `install_pipelines` MUST be propagated: if install_pipelines
+       returns 1, connect returns 1)
 
     Requirements:
-    - Fully recreate central goga directories at step 3.1 (delete + copy)
-    - Create symlinks at step 4.4 (not copies); purging at 4.3 is mandatory
-    - Pattern-matching purge principle (preserved from copy-based model): before creating symlinks,
-      scan each ~/.<agent>/skills/ for entries matching the goga-* naming pattern (both real directories
-      AND stale symlinks) and delete all matches; for claude, opencode, and qwen, also match ~/.<agent>/commands/goga.
-      This guarantees idempotent re-creation of symlinks without leftover state.
+    - Perform the complete validation of steps 1 and 2 before any filesystem mutation
+      (no central purge, no skill installation) on every code path, including combined
+      `skills` usage
+    - Fully recreate central goga directories at step 5.1 (delete + copy)
+    - Create symlinks at step 6.4 (not copies); purging at 6.3 is mandatory
+    - Pattern-matching purge principle: before creating symlinks, scan each
+      ~/.<agent>/skills/ for entries matching the goga-* naming pattern (both real
+      directories AND stale symlinks) and delete all matches; for claude, opencode, and
+      qwen, also match ~/.<agent>/commands/goga. This guarantees idempotent re-creation
+      of symlinks without leftover state
     - Detect existing real directories at symlink targets and refuse to overwrite without purge
     - Do not modify content belonging to other extensions
     - Do not touch CLAUDE.md, settings.json, README.md in the target agent directories
@@ -114,16 +180,32 @@ Annotations: |
     - Abort with code 1 if dsl.md download fails
     - Derive tool skill names as goga-tool-<skill_dir_name>
     - Skip any tool package that lacks an entry-point skill entirely
+    - Derive custom skill names as goga-<skill_dir_name>, never double-prefixing an
+      existing goga- prefix
+    - Agents receive custom skills through the same goga-* symlink mechanism as internal
+      and tool skills
     - Recreate ~/.goga/pipelines/ on every run via install_pipelines (delete + copy)
-    - Propagate `force_overwrite` to `install_pipelines` at step 5
+    - Propagate the effective `force_overwrite` to `install_pipelines` at step 7
     - Propagate `install_pipelines` exit_code into the final return value
-    - Persist per-agent force_overwrite in connect.yml via the `connect_yml_schema` practice
-      (format: agents dict, each agent maps to {force_overwrite: bool})
+    - Persist per-agent force_overwrite and the custom-skill source list in connect.yml
+      via the `connect_yml_schema` practice (format: agents dict + skill_sources list
+      of absolute paths)
+    - Resolve relative `skills` paths against the caller's current working directory
+      at invocation time
+    - In no-agents mode, re-apply each agent with its own effective force_overwrite;
+      a passed force_overwrite=True overrides every recorded value and updates the
+      registry entries
+    - A custom-skill source directory that has disappeared is warning-only: no skills,
+      no exit-code effect, and the registry record stays unchanged
 
     Constraints:
     - Do not install pipelines into project-level .goga/pipelines/ (that directory is user-owned)
-    - Do not write ~/.goga/connect.yml from outside this cell — `connect` is the single writer; the
-      install and upgrade commands consume it read-only through `resync_registered_agents`
+    - Do not write ~/.goga/connect.yml from outside this cell — `connect` is the single
+      writer; the install and upgrade commands consume it read-only through
+      `resync_registered_agents`
+    - Do not clear the recorded skill_sources implicitly — an empty replacement is not
+      representable; removing a source means passing a replacement `skills` set, and the
+      next run's central purge cleans up the leftovers
     - Windows symlink privilege limitations are documented as a known constraint;
       OSError from symlink_to MUST be caught and reported (do not crash)
 
@@ -248,6 +330,6 @@ CreatedAt: 28/06/26
 Description: |
   Manifest describing the centralized goga skill/command/pipeline installation logic:
   assets are installed once into ~/.goga/, agents receive symlinks into ~/.goga/,
-  and a per-agent connection registry is maintained at ~/.goga/connect.yml. Provides
-  the shared re-sync that re-applies activation to every registered agent after a
-  package change.
+  and a per-agent connection registry is maintained at ~/.goga/connect.yml together
+  with the recorded custom-skill source directories. Provides the shared re-sync
+  that re-applies activation to every registered agent after a package change.
