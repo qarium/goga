@@ -98,7 +98,8 @@ Annotations: |
        The explicit-agents execution proceeds through steps 4-9 once with the full list;
        the no-agents loop of step 3.3 applies them per recorded agent
     5. Install central assets into ~/.goga/{skills,commands,pipelines}:
-       5.1. Purge existing ~/.goga/skills/goga-*, ~/.goga/commands/goga (if present)
+       5.1. Purge existing ~/.goga/skills/goga-* and the fully goga-owned
+          ~/.goga/commands directory (if present)
        5.2. Copy goga/assets/commands/* → ~/.goga/commands/ (only used by agents that
           consume commands — claude, opencode, qwen)
        5.3. Copy goga/assets/skills/* → ~/.goga/skills/

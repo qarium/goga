@@ -194,7 +194,7 @@ def _install_central(
     force_overwrite: bool,
     skill_sources: list[Path] | None = None,
 ) -> tuple[list[str], list[str]]:
-    """Install central assets into ``goga_home`` (Algorithm step 3), returning ``(commands, skills)``.
+    """Install central assets into ``goga_home`` (Algorithm step 5), returning ``(commands, skills)``.
 
     Args:
         goga_home: Central goga directory receiving the assets.
@@ -209,15 +209,15 @@ def _install_central(
     central_skills = goga_home / "skills"
     central_commands = goga_home / "commands"
 
-    # 3.1 — purge central goga-* skills and commands (fully recreate).
+    # 5.1 — purge central goga-* skills and commands (fully recreate).
     _cleanup_goga_skills(goga_home)
     shutil.rmtree(central_commands, ignore_errors=True)
 
-    # 3.2 — copy commands centrally (only symlinked by agents that consume commands).
+    # 5.2 — copy commands centrally (only symlinked by agents that consume commands).
     shutil.copytree(source / "commands", central_commands)
     commands = sorted(p.stem for p in central_commands.glob("*.md"))
 
-    # 3.3 — copy each source skill centrally.
+    # 5.3 — copy each source skill centrally.
     central_skills.mkdir(parents=True, exist_ok=True)
     skills: list[str] = []
     for entry in (source / "skills").iterdir():
@@ -228,13 +228,13 @@ def _install_central(
         shutil.copytree(entry, dest)
         skills.append(entry.name)
 
-    # 3.4 — download DSL spec into the central goga-cell skill.
+    # 5.4 — download DSL spec into the central goga-cell skill.
     _download_dsl_spec(goga_home)
 
-    # 3.5 — install tool skills centrally.
+    # 5.5 — install tool skills centrally.
     skills.extend(_install_tool_skills(goga_home, force_overwrite))
 
-    # 3.6 — install custom skills centrally.
+    # 5.6 — install custom skills centrally.
     skills.extend(_install_custom_skills(goga_home, skill_sources or [], force_overwrite))
 
     return commands, sorted(skills)
@@ -269,7 +269,7 @@ def _purge_commands_goga(target: Path) -> None:
 
 
 def _create_agent_symlinks(agent: str, target: Path, goga_home: Path) -> None:
-    """Purge stale agent-side entries and symlink into ``goga_home`` (step 4); purge failures are hard errors.
+    """Purge stale agent-side entries and symlink into ``goga_home`` (step 6); purge failures are hard errors.
 
     Args:
         agent: Agent name deciding whether commands are symlinked.
@@ -280,19 +280,19 @@ def _create_agent_symlinks(agent: str, target: Path, goga_home: Path) -> None:
 
     target.mkdir(parents=True, exist_ok=True)
 
-    # 4.3 — pattern-matching purge of stale goga-* skills (dirs + symlinks).
+    # 6.3 — pattern-matching purge of stale goga-* skills (dirs + symlinks).
     _cleanup_goga_skills(target)
     if agent in AGENTS_WITH_COMMANDS:
         _purge_commands_goga(target)
 
-    # 4.4 — symlink every central goga-* skill into the agent dir.
+    # 6.4 — symlink every central goga-* skill into the agent dir.
     target_skills = target / "skills"
     target_skills.mkdir(parents=True, exist_ok=True)
     for entry in central_skills.iterdir():
         if entry.name.startswith("goga-") and entry.is_dir():
             _safe_symlink(target_skills / entry.name, entry)
 
-    # 4.4 — for claude, symlink commands/goga into the central commands dir.
+    # 6.4 — for claude, symlink commands/goga into the central commands dir.
     if agent in AGENTS_WITH_COMMANDS:
         target_commands = target / "commands"
         target_commands.mkdir(parents=True, exist_ok=True)
@@ -305,7 +305,7 @@ def _write_connect_registry(
     force_overwrite: bool,
     skill_sources: list[Path] | None = None,
 ) -> None:
-    """Atomically update ``~/.goga/connect.yml`` with per-agent records (step 6), preserving other agents' entries.
+    """Atomically update ``~/.goga/connect.yml`` with per-agent records (step 8), preserving other agents' entries.
 
     A missing, malformed, or ill-shaped registry (unparsable YAML or a non-mapping
     ``agents`` entry) is treated as empty and rewritten, mirroring the tolerant
