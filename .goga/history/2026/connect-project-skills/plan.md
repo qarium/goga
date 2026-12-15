@@ -977,7 +977,7 @@ skills) × registry. The additive `skills=None` default must make the recorded
 
 **CRITICAL: `CODEMANIFEST` files — read-only contract definitions. Do NOT modify them. If implementation does not match the contract, fix the implementation — never fix the contract.**
 
-- [ ] Add `test_resync_reinstalls_custom_skills_after_purge` to
+- [x] Add `test_resync_reinstalls_custom_skills_after_purge` to
   `tests/connect/test_resync.py` (verbatim spec from the design) — Setup: registry
   `agents: {claude: {force_overwrite: false}}`, `skill_sources: [src]` with
   `my-skill/SKILL.md`; `Path.home` mocked to `tmp_path`; `requests.get` mocked. Input:
@@ -985,12 +985,12 @@ skills) × registry. The additive `skills=None` default must make the recorded
   purge removes `goga-my-skill` → effective sources = recorded `[src]` → reinstall →
   symlinks recreated. Assert: `rc == 0`;
   `(home/".claude"/"skills"/"goga-my-skill"/"SKILL.md").is_file()`.
-- [ ] Run the scope suite: `pytest tests/connect tests/commands/test_connect.py -x` — green
-- [ ] Run the full suite (convention's canonical command): `pytest tests/ -x` — green
-- [ ] Facade checks: `python -c "from goga.connect import connect, install_pipelines,
+- [x] Run the scope suite: `pytest tests/connect tests/commands/test_connect.py -x` — green
+- [x] Run the full suite (convention's canonical command): `pytest tests/ -x` — green
+- [x] Facade checks: `python -c "from goga.connect import connect, install_pipelines,
   resync_registered_agents"` and `python -c "from goga.commands.connect import connect"`
-- [ ] Contract integrity: `goga lint` — 0 errors (baseline 94 cells)
-- [ ] Scope audit (design's Additional Instructions): `git diff --stat` shows changes ONLY
+- [x] Contract integrity: `goga lint` — 0 errors (baseline 94 cells)
+- [x] Scope audit (design's Additional Instructions): `git diff --stat` shows changes ONLY
   in `goga/connect/connect.py`, `goga/commands/connect/connect.py`,
   `tests/connect/*` (conftest + new/updated test files),
   `tests/commands/test_connect.py`, and the three updated delegation assertions in
@@ -998,7 +998,7 @@ skills) × registry. The additive `skills=None` default must make the recorded
   `resync_registered_agents` code, `goga/commands/install`, `goga/commands/upgrade`, the
   `goga/commands` facade, the root `goga` facade, both CODEMANIFESTs and all `.usages/`
   files are untouched
-- [ ] Final lint/format gate: `ruff check goga/` clean; all touched files `ruff format`-ed
+- [x] Final lint/format gate: `ruff check goga/` clean; all touched files `ruff format`-ed
   (Mandatory Rules C.4)
 
 ---
@@ -1017,38 +1017,38 @@ skills) × registry. The additive `skills=None` default must make the recorded
 
 ## Completion Criteria
 
-- [ ] Every contract entity is implemented in the correct `location` (`connect` in
+- [x] Every contract entity is implemented in the correct `location` (`connect` in
   `goga/connect/connect.py`; `connect` in `goga/commands/connect/connect.py`)
-- [ ] Business signature is exactly
+- [x] Business signature is exactly
   `connect(agents: list[str] | None = None, force_overwrite: bool = False, skills: list[Path] | None = None) -> int`;
   callback signature is exactly
   `connect(ctx, agents: tuple[str, ...], force_overwrite: bool = False, skills: tuple[Path, ...]) -> None`
-- [ ] Both entities are accessible from their facades; no facade `__all__` changed
-- [ ] The 9-step algorithm, requirements, and constraints from the CODEMANIFEST annotation
+- [x] Both entities are accessible from their facades; no facade `__all__` changed
+- [x] The 9-step algorithm, requirements, and constraints from the CODEMANIFEST annotation
   are reflected in behavior (validation-before-mutation incl. combined `skills` usage;
   custom-skill naming without double prefix; wholesale replace vs untouched registry
   semantics; disappeared source warning-only; `install_pipelines` exit-code propagation)
-- [ ] D1 (recursion), D2 (only-True force override), D3 (recorded-name validation),
+- [x] D1 (recursion), D2 (only-True force override), D3 (recorded-name validation),
   D6 (cwd-anchored path resolution), D8 (no double prefix) hold as tested behavior
-- [ ] `resync_registered_agents` and `install_pipelines` remain behaviorally unchanged and
+- [x] `resync_registered_agents` and `install_pipelines` remain behaviorally unchanged and
   the re-sync path reinstalls custom skills (Task 4 integration test)
-- [ ] Every coding task followed the TDD workflow (contract tests → code → verification →
+- [x] Every coding task followed the TDD workflow (contract tests → code → verification →
   logic tests → debugging → re-verification → lint) with the ralphex STEP 0–8 protocol
-- [ ] Every coding task ran inside the REPL development cycle (continuous interactive
+- [x] Every coding task ran inside the REPL development cycle (continuous interactive
   evaluation, hot reloading, migration of validated code into source files — Mandatory
   Rules D)
-- [ ] All Mandatory Rules were obeyed: coding style (A), test writing rules (B),
+- [x] All Mandatory Rules were obeyed: coding style (A), test writing rules (B),
   lint/format gates at every task and every local commit (C)
-- [ ] Every stale contract pin was updated in place (not deleted), per the complete
+- [x] Every stale contract pin was updated in place (not deleted), per the complete
   inventory in Facts; both message-pinned no-agents tests assert the new hint
-- [ ] Contract tests and logic tests cover facade, API, and behavior within each coding
+- [x] Contract tests and logic tests cover facade, API, and behavior within each coding
   task; the integration test exists for the cross-entity re-sync scenario
-- [ ] No package boundary was expanded; no new cells; no new public names; helpers are
+- [x] No package boundary was expanded; no new cells; no new public names; helpers are
   private and mirror the established style (`_install_custom_skills` mirrors
   `_install_tool_skills`; `_read_registry` tolerant vs resync's strict parse)
-- [ ] `CODEMANIFEST` files, `.usages/` files, `install_pipelines.py`, the resync code,
+- [x] `CODEMANIFEST` files, `.usages/` files, `install_pipelines.py`, the resync code,
   `goga/commands/install`, `goga/commands/upgrade`, and both facades were not modified
-- [ ] All validation commands pass (scope suite, full suite, ruff, facade checks, goga lint)
-- [ ] Every Usages entry is exercised by at least one task: `convention` (all tasks),
+- [x] All validation commands pass (scope suite, full suite, ruff, facade checks, goga lint)
+- [x] Every Usages entry is exercised by at least one task: `convention` (all tasks),
   `connect_yml_schema` + `beautiful_yaml` + `requests` (Task 2), `click` (Task 3),
   `connect_yml_schema` again in Task 4

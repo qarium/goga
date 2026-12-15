@@ -348,5 +348,46 @@ class TestResyncBanner:
         assert "Re-syncing" not in captured.err
 
 
+class TestResyncCustomSkills:
+    """Cross-entity scenario: re-sync reinstalls custom skills recorded in the registry.
+
+    The unchanged re-sync loop calls ``connect(agents=[name], force_overwrite=recorded)``
+    with ``skills`` defaulted to ``None``, so each recursive application resolves its
+    effective source list from the recorded ``skill_sources`` and thereby reinstalls
+    the custom skills the central purge just removed.
+    """
+
+    def test_resync_reinstalls_custom_skills_after_purge(
+        self,
+        tmp_path: Path,
+        agent_resources: Path,
+        mock_requests_response,
+        connect_yml,
+    ) -> None:
+        home = tmp_path / "home"
+        source = tmp_path / "src"
+        (source / "my-skill").mkdir(parents=True)
+        (source / "my-skill" / "SKILL.md").write_text("# mine")
+        connect_yml(home, agents={"claude": {"force_overwrite": False}}, skill_sources=[source])
+
+        # Stale central install from an earlier explicit connect — the central
+        # purge inside the recursive connect must remove it.
+        stale_skill = home / ".goga" / "skills" / "goga-my-skill"
+        stale_skill.mkdir(parents=True)
+        (stale_skill / "SKILL.md").write_text("# stale")
+
+        with (
+            mock.patch.object(_connect_module, "_get_source_dir", return_value=agent_resources),
+            mock.patch.object(_connect_module.Path, "home", return_value=home),
+            mock.patch.object(_connect_module.requests, "get", return_value=mock_requests_response()),
+        ):
+            rc = resync_registered_agents(home / ".goga")
+
+        agent_skill = home / ".claude" / "skills" / "goga-my-skill" / "SKILL.md"
+        assert rc == 0
+        assert agent_skill.is_file()
+        assert agent_skill.read_text() == "# mine"
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
