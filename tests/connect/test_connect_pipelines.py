@@ -35,11 +35,11 @@ class TestConnectPipelinesContract:
         assert connect is not None
 
     def test_connect_signature_unchanged(self) -> None:
-        """connect signature stays (agents, force_overwrite=False)."""
+        """connect signature stays (agents, force_overwrite=False, skills=None)."""
         signature = inspect.signature(connect)
         parameters = list(signature.parameters)
 
-        assert parameters == ["agents", "force_overwrite"]
+        assert parameters == ["agents", "force_overwrite", "skills"]
         assert signature.parameters["force_overwrite"].default is False
 
     def test_connect_returns_int(self, tmp_path: Path, monkeypatch) -> None:

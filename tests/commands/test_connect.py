@@ -217,10 +217,12 @@ class TestLogicPositive:
         assert "unsupported agent" in captured.err
         assert not (tmp_path / ".claude").exists()
 
-    def test_install_no_agents(self, tmp_path: Path) -> None:
+    def test_install_no_agents(self, tmp_path: Path, capsys) -> None:
         with mock.patch("pathlib.Path.home", return_value=tmp_path):
             exit_code = connect_handler([])
-        assert exit_code != 0
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "pass an agent explicitly" in captured.err
 
 
 class TestLogicEdgeCases:

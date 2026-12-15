@@ -667,10 +667,10 @@ source path that is a file (hand-edited registry) → treated as disappeared →
 
 **CRITICAL: `CODEMANIFEST` files — read-only contract definitions. Do NOT modify them. If implementation does not match the contract, fix the implementation — never fix the contract.**
 
-- [ ] **STEP 0 (DECLARATION)**: declare this task; open the REPL session per Mandatory
+- [x] **STEP 0 (DECLARATION)**: declare this task; open the REPL session per Mandatory
   Rules D.1 (virtualenv, sandbox `$HOME`, tmp `agent_resources`-style tree,
   `requests.get` stubbed) and keep it for the whole task
-- [ ] **STEP 1 (CONTRACT TESTS — updated first, they must FAIL against the old code)**:
+- [x] **STEP 1 (CONTRACT TESTS — updated first, they must FAIL against the old code)**:
   update the stale business signature pins in place with the exact new expectations —
   `tests/connect/test_contract.py::TestInstallContract`:
   `test_connect_has_correct_signature` → params `["agents", "force_overwrite", "skills"]`;
@@ -686,62 +686,62 @@ source path that is a file (hand-edited registry) → treated as disappeared →
   `tests/connect/test_connect_pipelines.py::TestConnectPipelinesContract::
   test_connect_signature_unchanged` → `parameters == ["agents", "force_overwrite",
   "skills"]`, `force_overwrite` default stays `False`
-- [ ] Verify the pins fail: `pytest tests/connect/test_contract.py
+- [x] Verify the pins fail: `pytest tests/connect/test_contract.py
   tests/connect/test_install.py::TestConnectSignatureContract
   tests/connect/test_connect_pipelines.py -x` — signature tests RED (expected at this stage)
-- [ ] **STEP 2 (IMPLEMENTATION via the REPL cycle — Mandatory Rules D.2/D.3)**: change the
+- [x] **STEP 2 (IMPLEMENTATION via the REPL cycle — Mandatory Rules D.2/D.3)**: change the
   business signature to exactly
   `connect(agents: list[str] | None = None, force_overwrite: bool = False, skills: list[Path] | None = None) -> int`;
   develop each piece interactively (hot-reload `goga.connect.connect` after every edit;
   probe against the sandbox home), then migrate into `goga/connect/connect.py`:
-- [ ] Implement `_read_registry` (tolerant reader, per the spec above)
-- [ ] Implement step 1 — plan resolution: explicit-name validation via `AGENT_DIRS`
+- [x] Implement `_read_registry` (tolerant reader, per the spec above)
+- [x] Implement step 1 — plan resolution: explicit-name validation via `AGENT_DIRS`
   (reuse the `_validate_agents` successor logic); no-agents branch with hint
   `Error: no agents are registered in ~/.goga/connect.yml — pass an agent explicitly (e.g. goga connect claude)`,
   D3 recorded-name validation (`Error: unsupported agent '<name>' in connect.yml`), and the
   defensive D2 force resolution
-- [ ] Implement step 2 — skills resolution: `p.resolve()` per path (D6), `is_dir()` gate
+- [x] Implement step 2 — skills resolution: `p.resolve()` per path (D6), `is_dir()` gate
   (`Error: --skills source not found or not a directory: <p>`), `sources_update` None
   sentinel vs `effective_sources` from the recorded registry
-- [ ] Implement step 3 — no-agents execution: banner
+- [x] Implement step 3 — no-agents execution: banner
   `Re-syncing <N> registered agent(s): <comma-joined names>` (byte-identical form to
   `resync_registered_agents`), 3.2 replace-only pre-record via
   `_write_connect_registry(home, agents=[], force_overwrite=False, skill_sources=…)`,
   D1 recursion with effective force, first-non-zero aggregation
-- [ ] Implement steps 4–7 flow with `_install_central(goga_home, source, force_overwrite,
+- [x] Implement steps 4–7 flow with `_install_central(goga_home, source, force_overwrite,
   skill_sources=effective)` (source-assets check at step 4, BEFORE `goga_home.mkdir`,
   after skills resolution — design-review fix 2); keep 5.1–5.5 unchanged
-- [ ] Implement `_install_custom_skills` exactly per the verbatim pseudo-code above
+- [x] Implement `_install_custom_skills` exactly per the verbatim pseudo-code above
   (per-source `TRY/EXCEPT (OSError, shutil.Error)` guard — design-review fix 3; warning
   text of the failed source names the source; remaining entries of the failed source are
   skipped, other sources proceed) and wire it as step 5.6, merging returned names into the
   skills list for `_print_summary`
-- [ ] Extend `_write_connect_registry` with the `skill_sources` parameter
+- [x] Extend `_write_connect_registry` with the `skill_sources` parameter
   (replace-when-not-None, untouched-when-None) keeping atomic tmp+`os.replace` and
   `beautiful_yaml` dump settings
-- [ ] Docstrings + formatting pass: Google style with `Args`/`Returns` for `connect` and
+- [x] Docstrings + formatting pass: Google style with `Args`/`Returns` for `connect` and
   the helpers; blank-line logical blocks; relative imports unchanged; REPL parity check —
   re-run the interactive probes against the reloaded module
-- [ ] **STEP 3 (INTERFACE VERIFICATION)**: `pytest tests/connect/test_contract.py
+- [x] **STEP 3 (INTERFACE VERIFICATION)**: `pytest tests/connect/test_contract.py
   tests/connect/test_install.py::TestConnectSignatureContract
   tests/connect/test_connect_pipelines.py -x` — all updated pins GREEN
-- [ ] **STEP 4 (LOGIC TESTS)**: create `tests/connect/test_custom_skills.py` and
+- [x] **STEP 4 (LOGIC TESTS)**: create `tests/connect/test_custom_skills.py` and
   `tests/connect/test_no_agents.py` (mirror structure, `tmp_path` for all filesystem I/O,
   `convention` naming `test_<what>_<scenario>`, class grouping; reuse `agent_resources`,
   `connect_ctx`, `mock_requests_response`, and the Task-1 `connect_yml` fixture) with the
   scenarios specified below (verbatim from the design's Test Stack Trace)
-- [ ] **STEP 5 (DEBUGGING)**: `pytest tests/connect tests/commands/test_connect.py -x` —
+- [x] **STEP 5 (DEBUGGING)**: `pytest tests/connect tests/commands/test_connect.py -x` —
   fix implementation code until all tests pass (do NOT fix test code to make it pass;
   design-review-fixed expectations are normative)
-- [ ] **STEP 6 (CONTRACT RE-VERIFICATION)**: facade `from goga.connect import connect`
+- [x] **STEP 6 (CONTRACT RE-VERIFICATION)**: facade `from goga.connect import connect`
   importable; `__all__` unchanged; signature exactly
   `(agents: list[str] | None = None, force_overwrite: bool = False, skills: list[Path] | None = None) -> int`;
   exit codes strictly 0/1; validation gates 1–2 run before `goga_home.mkdir(...)` on every
   path; `resync_registered_agents` code untouched
-- [ ] **STEP 7 (LINT)**: `ruff check goga/` zero errors; `ruff format` applied to
+- [x] **STEP 7 (LINT)**: `ruff check goga/` zero errors; `ruff format` applied to
   `goga/connect/connect.py` and the touched test files; decompose if `C901` triggers
   (prefer decomposition over `noqa`)
-- [ ] **STEP 8 (COMPLETION)**: mark this task's checkboxes; commit gate per Mandatory
+- [x] **STEP 8 (COMPLETION)**: mark this task's checkboxes; commit gate per Mandatory
   Rules C.3 (lint clean + scope tests green before the local commit)
 
 **Logic-test scenarios for STEP 4 (verbatim specifications from the design):**
