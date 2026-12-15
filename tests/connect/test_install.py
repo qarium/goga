@@ -454,6 +454,54 @@ class TestConnectLogicEdge:
         assert skill_link.is_symlink()
         assert skill_link.resolve() == (home / ".goga" / "skills" / "goga-cell")
 
+    def test_connect_agent_activation_failure_returns_error(
+        self, tmp_path: Path, agent_resources: Path, mock_requests_response, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        home = tmp_path / "home"
+        home.mkdir()
+
+        with (
+            mock.patch.object(_install_mod, "_get_source_dir", return_value=agent_resources),
+            mock.patch.object(_install_mod.Path, "home", return_value=home),
+            mock.patch.object(_install_mod.requests, "get", return_value=mock_requests_response()),
+            mock.patch.object(
+                _install_mod, "_create_agent_symlinks", side_effect=OSError("simulated activation failure")
+            ),
+        ):
+            result = connect(agents=["claude"])
+
+        assert result == 1
+        assert "Error:" in capsys.readouterr().err
+        assert not (home / ".goga" / "connect.yml").exists()
+
+    def test_connect_with_unparsable_registry_rewrites_registry(
+        self, tmp_path: Path, agent_resources: Path, connect_ctx
+    ) -> None:
+        home = tmp_path / "home"
+        home.mkdir()
+        (home / ".goga").mkdir()
+        (home / ".goga" / "connect.yml").write_text("agents: [unclosed")
+
+        result = connect_ctx(agent_resources, home, ["claude"])
+
+        assert result == 0
+        registry = yaml.safe_load((home / ".goga" / "connect.yml").read_text())
+        assert registry["agents"]["claude"] == {"force_overwrite": False}
+
+    def test_connect_with_non_dict_agents_registry_rewrites_registry(
+        self, tmp_path: Path, agent_resources: Path, connect_ctx
+    ) -> None:
+        home = tmp_path / "home"
+        home.mkdir()
+        (home / ".goga").mkdir()
+        (home / ".goga" / "connect.yml").write_text("agents: [claude, codex]\n")
+
+        result = connect_ctx(agent_resources, home, ["claude"])
+
+        assert result == 0
+        registry = yaml.safe_load((home / ".goga" / "connect.yml").read_text())
+        assert registry["agents"]["claude"] == {"force_overwrite": False}
+
 
 # --- Contract tests for force_overwrite parameter ---
 

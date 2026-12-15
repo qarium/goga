@@ -307,6 +307,10 @@ def _write_connect_registry(
 ) -> None:
     """Atomically update ``~/.goga/connect.yml`` with per-agent records (step 6), preserving other agents' entries.
 
+    A missing, malformed, or ill-shaped registry (unparsable YAML or a non-mapping
+    ``agents`` entry) is treated as empty and rewritten, mirroring the tolerant
+    ``_read_registry`` read.
+
     Args:
         goga_home: Central goga directory holding ``connect.yml``.
         agents: Agent names to record in the registry.
@@ -315,13 +319,9 @@ def _write_connect_registry(
             strings; ``None`` leaves the recorded list untouched.
     """
     connect_yml = goga_home / "connect.yml"
-    registry: dict = {}
-    if connect_yml.exists():
-        loaded = yaml.safe_load(connect_yml.read_text())
-        if isinstance(loaded, dict):
-            registry = loaded
-
-    registry.setdefault("agents", {})
+    registry = _read_registry(goga_home)
+    if not isinstance(registry.get("agents"), dict):
+        registry["agents"] = {}
     for agent in agents:
         registry["agents"][agent] = {"force_overwrite": force_overwrite}
 
@@ -451,7 +451,9 @@ def _resolve_skill_sources(skills: list[Path] | None, registry: dict) -> tuple[l
         ``(sources_update, effective_sources)`` — the update sentinel is ``None``
         when the recorded list stays untouched, otherwise the resolved absolute
         replacement is used both for installation and persistence — or ``None``
-        after an invalid-path diagnostic has been printed.
+        after an invalid-path diagnostic has been printed. A path that cannot be
+        resolved (e.g. a symlink loop) is treated as invalid; duplicate sources
+        collapse to their first occurrence.
     """
     if not skills:
         recorded = registry.get("skill_sources")
@@ -459,12 +461,20 @@ def _resolve_skill_sources(skills: list[Path] | None, registry: dict) -> tuple[l
 
         return None, effective
 
-    resolved = [path.resolve() for path in skills]
+    resolved: list[Path] = []
 
-    for path in resolved:
-        if not path.is_dir():
+    for path in skills:
+        try:
+            absolute = path.resolve()
+        except (OSError, RuntimeError):
+            absolute = None
+
+        if absolute is None or not absolute.is_dir():
             print(f"Error: --skills source not found or not a directory: {path}", file=sys.stderr)
             return None
+
+        if absolute not in resolved:
+            resolved.append(absolute)
 
     return resolved, resolved
 

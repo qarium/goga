@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import importlib
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import yaml
+
+_connect_mod = importlib.import_module("goga.connect.connect")
 
 
 def _read_registry(home: Path) -> dict:
@@ -60,6 +64,30 @@ class TestNoAgentsReapply:
         assert _read_registry(home)["skill_sources"] == [str(src2.resolve())]
         assert (home / ".goga" / "skills" / "goga-fresh" / "SKILL.md").is_file()
 
+    def test_no_agents_continues_after_agent_failure_and_returns_nonzero(
+        self, tmp_path: Path, agent_resources: Path, connect_ctx, connect_yml, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        home = tmp_path / "home"
+        connect_yml(home, agents={"claude": {"force_overwrite": False}, "codex": {"force_overwrite": False}})
+        real_symlinks = _connect_mod._create_agent_symlinks
+
+        def failing_symlinks(agent: str, target: Path, goga_home: Path):
+            if agent == "claude":
+                raise OSError("simulated activation failure")
+            return real_symlinks(agent, target, goga_home)
+
+        with mock.patch.object(_connect_mod, "_create_agent_symlinks", failing_symlinks):
+            result = connect_ctx(agent_resources, home, [])
+
+        assert result == 1
+        captured = capsys.readouterr()
+        assert "Connecting agent: claude" in captured.err
+        assert "Connecting agent: codex" in captured.err
+        assert (home / ".codex" / "skills" / "goga-cell" / "SKILL.md").is_file()
+        registry = _read_registry(home)
+        assert registry["agents"]["claude"] == {"force_overwrite": False}
+        assert registry["agents"]["codex"] == {"force_overwrite": False}
+
 
 class TestNoAgentsNegative:
     def test_no_agents_missing_registry_hints_and_exits_clean(
@@ -93,6 +121,19 @@ class TestNoAgentsNegative:
         home = tmp_path / "home"
         (home / ".goga").mkdir(parents=True)
         (home / ".goga" / "connect.yml").write_text("agents: [unclosed")
+
+        result = connect_ctx(agent_resources, home, [])
+
+        assert result == 1
+        assert "pass an agent explicitly" in capsys.readouterr().err
+        assert not (home / ".goga" / "skills").exists()
+
+    def test_no_agents_non_mapping_registry_hints_and_exits(
+        self, tmp_path: Path, agent_resources: Path, connect_ctx, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        home = tmp_path / "home"
+        (home / ".goga").mkdir(parents=True)
+        (home / ".goga" / "connect.yml").write_text("- claude\n- codex\n")
 
         result = connect_ctx(agent_resources, home, [])
 

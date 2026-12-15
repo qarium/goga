@@ -83,6 +83,8 @@ Connect goga to your agent
 goga connect <agent>
 ```
 
+Register custom skill sources with the repeatable `--skills` flag (`goga connect claude --skills ~/my-skills`), and re-apply the recorded connection to every registered agent with a bare `goga connect` — see [`goga connect`](https://qarium.github.io/goga/features/connect/cli/) for the full surface.
+
 To upgrade goga later and re-sync all connected agents, use:
 
 ```bash

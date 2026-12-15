@@ -64,9 +64,11 @@ agents:
     force_overwrite: false
   codex:
     force_overwrite: true
+skill_sources:
+  - /home/user/my-skills
 ```
 
-For every agent listed, `goga upgrade` re-runs the central install and symlinks for that agent, forwarding the agent's own `force_overwrite` value — never a hardcoded default.
+For every agent listed, `goga upgrade` re-runs the central install and symlinks for that agent, forwarding the agent's own `force_overwrite` value — never a hardcoded default. Custom-skill sources recorded by `goga connect --skills` (the `skill_sources` list) are reinstalled as part of each re-synced agent's central install, so custom `goga-*` skills survive the per-run purge.
 
 ## Examples
 

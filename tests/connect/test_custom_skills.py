@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import importlib
 import shutil
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import yaml
+
+_install_mod = importlib.import_module("goga.connect.connect")
 
 
 def _add_skill(source: Path, name: str, content: str = "# skill") -> None:
@@ -144,6 +148,37 @@ class TestCustomSkillsValidation:
         assert "not a directory" in captured.err
         assert not (home / ".goga").exists()
 
+    def test_skills_symlink_loop_is_clean_error(
+        self, tmp_path: Path, agent_resources: Path, connect_ctx, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        home = tmp_path / "home"
+        home.mkdir()
+        loop = tmp_path / "loop"
+        loop.symlink_to(loop)
+
+        result = connect_ctx(agent_resources, home, ["claude"], skills=[loop])
+
+        assert result == 1
+        captured = capsys.readouterr()
+        assert "loop" in captured.err
+        assert "not a directory" in captured.err
+        assert not (home / ".goga").exists()
+
+    def test_duplicate_skill_sources_recorded_once(
+        self, tmp_path: Path, agent_resources: Path, connect_ctx, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        home = tmp_path / "home"
+        home.mkdir()
+        source = tmp_path / "src"
+        _add_skill(source, "my-skill")
+
+        result = connect_ctx(agent_resources, home, ["claude"], skills=[source, source])
+
+        assert result == 0
+        assert "already exists" not in capsys.readouterr().err
+        assert _read_registry(home)["skill_sources"] == [str(source.resolve())]
+        assert (home / ".goga" / "skills" / "goga-my-skill" / "SKILL.md").is_file()
+
 
 class TestCustomSkillsWarnings:
     def test_custom_skill_subdir_without_skill_md_skipped_with_warning(
@@ -163,6 +198,51 @@ class TestCustomSkillsWarnings:
         assert "SKILL.md" in captured.err
         assert (home / ".goga" / "skills" / "goga-good" / "SKILL.md").is_file()
         assert not (home / ".goga" / "skills" / "goga-bad").exists()
+
+    def test_custom_skill_stray_file_in_source_ignored(
+        self, tmp_path: Path, agent_resources: Path, connect_ctx, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        home = tmp_path / "home"
+        home.mkdir()
+        source = tmp_path / "src"
+        _add_skill(source, "good")
+        (source / "README.md").write_text("stray file, not a skill")
+
+        result = connect_ctx(agent_resources, home, ["claude"], skills=[source])
+
+        assert result == 0
+        assert "README.md" not in capsys.readouterr().err
+        assert (home / ".goga" / "skills" / "goga-good" / "SKILL.md").is_file()
+
+    def test_custom_skill_source_failure_skips_source_and_continues(
+        self, tmp_path: Path, agent_resources: Path, connect_ctx, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        home = tmp_path / "home"
+        home.mkdir()
+        src_a, src_b = tmp_path / "src_a", tmp_path / "src_b"
+        _add_skill(src_a, "a1")
+        _add_skill(src_a, "a2")
+        _add_skill(src_b, "b1")
+
+        real_copytree = shutil.copytree
+        attempted: list[Path] = []
+
+        def failing_copytree(src: Path, dst: Path, **kwargs):
+            attempted.append(Path(src))
+            if Path(src).parent == src_a:
+                raise OSError("simulated copy failure")
+            return real_copytree(src, dst, **kwargs)
+
+        with mock.patch.object(_install_mod.shutil, "copytree", failing_copytree):
+            result = connect_ctx(agent_resources, home, ["claude"], skills=[src_a, src_b])
+
+        assert result == 0
+        captured = capsys.readouterr()
+        assert f"failed to install skills from {src_a}" in captured.err
+        assert src_a / "a1" in attempted
+        assert src_a / "a2" not in attempted
+        assert not (home / ".goga" / "skills" / "goga-a1").exists()
+        assert (home / ".goga" / "skills" / "goga-b1" / "SKILL.md").is_file()
 
     def test_custom_skill_source_with_no_valid_skills_is_warning_only(
         self, tmp_path: Path, agent_resources: Path, connect_ctx, capsys: pytest.CaptureFixture[str]
