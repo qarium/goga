@@ -493,30 +493,30 @@ the image's `/opt/goga` venv ships the installed package but may lack pytest/ruf
 
 **CRITICAL: `CODEMANIFEST` files — read-only contract definitions. Do NOT modify them. If implementation does not match the contract, fix the implementation — never fix the contract.**
 
-- [ ] Ensure the project virtualenv: reuse `/opt/goga` if it already provides `pytest`,
+- [x] Ensure the project virtualenv: reuse `/opt/goga` if it already provides `pytest`,
   `ruff` and an importable `goga`; otherwise create a venv (e.g. `python3 -m venv .venv`)
   and install `-e ".[test]"` (export `SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0` if
   setuptools-scm cannot resolve a version; inside the goga Docker image `sudo pip install`
   is permitted by the documented sudoers rule)
-- [ ] Verify the toolchain in the active venv: `pytest --version` and `ruff --version` run
+- [x] Verify the toolchain in the active venv: `pytest --version` and `ruff --version` run
   clean; `python -c "from goga.connect import connect"` succeeds (facade importable)
-- [ ] Record the baseline: `pytest tests/connect tests/commands/test_connect.py -x` — all
+- [x] Record the baseline: `pytest tests/connect tests/commands/test_connect.py -x` — all
   green on the OLD surface (the stale pins currently pass; any red here must be fixed
   before proceeding — it is pre-existing breakage, not this plan's scope)
-- [ ] Record the lint baseline: `ruff check goga/` — zero errors
-- [ ] Add a local fixture `connect_yml` to `tests/connect/conftest.py`: a factory that
+- [x] Record the lint baseline: `ruff check goga/` — zero errors
+- [x] Add a local fixture `connect_yml` to `tests/connect/conftest.py`: a factory that
   takes `(home: Path, registry: dict)` (or `(home, agents: dict, skill_sources: list | None)`),
   creates `<home>/.goga/` when missing, and writes `connect.yml` via `yaml.dump` with the
   `beautiful_yaml` settings; Google-style docstring; reuse it from Tasks 2 and 4 instead of
   duplicating registry setup in every test
-- [ ] Open the task's REPL session (Mandatory Rules D.1) and interactively verify the new
+- [x] Open the task's REPL session (Mandatory Rules D.1) and interactively verify the new
   fixture against a `tempfile` home: write a registry with `agents` + `skill_sources`,
   `yaml.safe_load` it back, confirm the dash-list serialization of absolute paths — then
   leave the validated fixture in `conftest.py` (migration D.3: nothing stays REPL-only)
-- [ ] Verify: `pytest tests/connect/test_resync.py tests/connect/test_install.py -x` still
+- [x] Verify: `pytest tests/connect/test_resync.py tests/connect/test_install.py -x` still
   green (the conftest change breaks nothing) and `ruff check tests/connect/conftest.py`
   clean; apply `ruff format` to the touched file (gate C.2)
-- [ ] Lint: `ruff check goga/ tests/connect/conftest.py` — fix formatting if necessary
+- [x] Lint: `ruff check goga/ tests/connect/conftest.py` — fix formatting if necessary
 
 ### Task 2: Business routine `connect` — signature, no-agents mode, custom skills (TDD coding)
 

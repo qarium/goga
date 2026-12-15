@@ -1,13 +1,59 @@
 from __future__ import annotations
 
 import importlib
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
 import pytest
+import yaml
 from goga.connect.connect import connect
 
 _install_mod = importlib.import_module("goga.connect.connect")
+
+
+def _write_connect_yml(
+    home: Path,
+    agents: dict[str, dict] | None = None,
+    skill_sources: list[Path] | None = None,
+) -> Path:
+    """Write a ``connect.yml`` registry under ``<home>/.goga`` and return its path.
+
+    Args:
+        home: Sandbox home directory; ``<home>/.goga`` is created when missing.
+        agents: Recorded ``agents`` map written as-is; the key is omitted when ``None``.
+        skill_sources: Recorded source list written as path strings; the key is omitted
+            when ``None`` (readers treat an absent key as an empty list).
+
+    Returns:
+        Path of the written ``connect.yml``.
+    """
+    registry: dict = {}
+
+    if agents is not None:
+        registry["agents"] = agents
+
+    if skill_sources is not None:
+        registry["skill_sources"] = [str(source) for source in skill_sources]
+
+    goga_dir = home / ".goga"
+    goga_dir.mkdir(parents=True, exist_ok=True)
+
+    registry_path = goga_dir / "connect.yml"
+    content = yaml.dump(registry, sort_keys=False, default_flow_style=False, allow_unicode=True, indent=2)
+    registry_path.write_text(content)
+
+    return registry_path
+
+
+@pytest.fixture
+def connect_yml() -> Callable[..., Path]:
+    """Write a ``connect.yml`` registry into a sandbox home.
+
+    Returns a factory: ``connect_yml(home, agents=None, skill_sources=None) -> Path``
+    (thin wrapper over ``_write_connect_yml``).
+    """
+    return _write_connect_yml
 
 
 @pytest.fixture
