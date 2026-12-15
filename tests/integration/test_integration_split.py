@@ -230,7 +230,7 @@ class TestInstallDelegation:
 
         assert result.exit_code == 0
         call_args = mock_logic.call_args
-        assert call_args[0][0] == ["claude"]
+        assert call_args.kwargs["agents"] == ["claude"]
 
     def test_install_delegates_with_multiple_agents(self, tmp_path: Path) -> None:
         with (
@@ -242,7 +242,7 @@ class TestInstallDelegation:
 
         assert result.exit_code == 0
         call_args = mock_logic.call_args
-        assert call_args[0][0] == ["claude", "codex"]
+        assert call_args.kwargs["agents"] == ["claude", "codex"]
 
     def test_install_delegates_exit_code_1(self, tmp_path: Path) -> None:
         with (
@@ -316,4 +316,4 @@ class TestAllCommandsDelegationViaApp:
             result = runner.invoke(app, ["connect", "claude"])
 
         assert result.exit_code == 0
-        assert mock_logic.call_args[0][0] == ["claude"]
+        assert mock_logic.call_args.kwargs["agents"] == ["claude"]

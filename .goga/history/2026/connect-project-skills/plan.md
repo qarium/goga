@@ -907,9 +907,9 @@ NO `Args`/`Returns`/`Raises` (rendered verbatim as `--help` per the `convention`
 
 **CRITICAL: `CODEMANIFEST` files — read-only contract definitions. Do NOT modify them. If implementation does not match the contract, fix the implementation — never fix the contract.**
 
-- [ ] **STEP 0 (DECLARATION)**: declare this task; open the REPL session (D.1) — import the
+- [x] **STEP 0 (DECLARATION)**: declare this task; open the REPL session (D.1) — import the
   command module, keep a sandbox home; verify the current required-argument behavior first
-- [ ] **STEP 1 (CONTRACT TESTS — updated first, must FAIL against the old command)**:
+- [x] **STEP 1 (CONTRACT TESTS — updated first, must FAIL against the old command)**:
   in `tests/commands/test_connect.py::TestFacadeAvailability` flip
   `test_connect_agents_is_required` → `test_connect_agents_is_optional`
   (`agents_param.required is False`); add `--skills` surface pins: `"skills"` present in
@@ -925,19 +925,19 @@ NO `Args`/`Returns`/`Raises` (rendered verbatim as `--help` per the `convention`
   `mock_logic.call_args.kwargs["agents"] == ["claude"]` (the new callback calls
   `connect_logic(agents=..., force_overwrite=..., skills=...)` with keywords only, so
   the positional `call_args[0][0]` assertions would raise `IndexError`)
-- [ ] Verify the pins fail: `pytest tests/commands/test_connect.py -x` — command-surface
+- [x] Verify the pins fail: `pytest tests/commands/test_connect.py -x` — command-surface
   tests RED (expected at this stage)
-- [ ] **STEP 2 (IMPLEMENTATION via the REPL cycle)**: apply the decorator/callback change
+- [x] **STEP 2 (IMPLEMENTATION via the REPL cycle)**: apply the decorator/callback change
   exactly per the verbatim algorithm (drop `required` from the argument, add the
   `--skills` option, add the tuple→None/list conversions, delegate via
   `connect_logic(…)` and `ctx.exit(exit_code)`); hot-reload
   `goga.commands.connect.connect` after each edit and probe interactively (invoke through
   the click command object in-session); migrate the validated code with the help-rendered
   docstring (summary + `\b` Examples: no-args re-apply, `--skills`, force override)
-- [ ] **STEP 3 (INTERFACE VERIFICATION)**: `pytest tests/commands/test_connect.py -x` —
+- [x] **STEP 3 (INTERFACE VERIFICATION)**: `pytest tests/commands/test_connect.py -x` —
   command-surface pins GREEN; interface alignment with `connect_logic`'s signature
   (parameter names and types match exactly: `list[str] | None` / `list[Path] | None`)
-- [ ] **STEP 4 (LOGIC TESTS)**: add to `tests/commands/test_connect.py` (established
+- [x] **STEP 4 (LOGIC TESTS)**: add to `tests/commands/test_connect.py` (established
   pattern: `CliRunner` + `mock.patch.object(_cmd_module, "connect_logic")` for pure
   delegation checks):
   - `test_cli_no_agents_delegates_none` — Setup: mocked `connect_logic` returning 0.
@@ -953,15 +953,15 @@ NO `Args`/`Returns`/`Raises` (rendered verbatim as `--help` per the `convention`
     against a `click.Path(exists=True)` regression.)
   - Plus the `test_install_no_agents` message upgrade already landed in Task 2's STEP 4 —
     confirm it passes through the real command path here
-- [ ] **STEP 5 (DEBUGGING)**: `pytest tests/connect tests/commands/test_connect.py -x` —
+- [x] **STEP 5 (DEBUGGING)**: `pytest tests/connect tests/commands/test_connect.py -x` —
   all green; fix implementation code, not test code
-- [ ] **STEP 6 (CONTRACT RE-VERIFICATION)**: thin-wrapper constraints hold — no
+- [x] **STEP 6 (CONTRACT RE-VERIFICATION)**: thin-wrapper constraints hold — no
   validation, no registry access in the command layer; exit codes propagate 0/1 (no
   click usage-error 2 for bad `--skills` paths); `goga/commands/connect/__init__.py`
   unchanged; business logic untouched by this task
-- [ ] **STEP 7 (LINT)**: `ruff check goga/` zero errors; `ruff format` applied to
+- [x] **STEP 7 (LINT)**: `ruff check goga/` zero errors; `ruff format` applied to
   `goga/commands/connect/connect.py` and `tests/commands/test_connect.py`
-- [ ] **STEP 8 (COMPLETION)**: mark checkboxes; commit gate per Mandatory Rules C.3
+- [x] **STEP 8 (COMPLETION)**: mark checkboxes; commit gate per Mandatory Rules C.3
 
 ### Task 4: Integration test — re-sync custom-skill reinstall + full validation (integration tests)
 
