@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/goga.svg" alt="goga" width="180" />
+<img src="docs/assets/goga-readme.gif" alt="goga" width="800" />
 
 # Goga
 
