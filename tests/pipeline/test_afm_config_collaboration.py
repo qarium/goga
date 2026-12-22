@@ -310,19 +310,19 @@ class TestWriteAfmConfigCollaborationLogic:
         Written beside the other statics even with no flow and no
         workflow — the dashboard of a goga-managed run accepts no
         out-of-model stage addition; the setting is never configurable.
-        No ``theme`` writes — the engine-builtin theme stays the fallback
-        behind the materialized ``skin_dir`` skin.
+        ``theme: goga`` names the engine-builtin goga dashboard theme —
+        the active presentation; no custom skin directory is written.
         """
         write_afm_config(None)
 
         parsed = yaml.safe_load(config_path.read_text())
 
         assert parsed["add_stage"] == {"enabled": False}
-        assert "theme" not in parsed
+        assert parsed["theme"] == "goga"
+        assert "skin_dir" not in parsed
         assert parsed["open_browser"] is False
         assert parsed["proxy"] == {"enabled": False}
         assert parsed["prompts_dir"] == "/home/goga/pipeline/prompts"
-        assert parsed["skin_dir"] == "/home/goga/.afm/skins/goga"
 
     def test_afm_config_env_delivery_keys_on_nonempty_map(self, config_path: Path, closure_base: Path) -> None:
         """An authored ``env: {}`` is a clear — no closure file, no env-key validation.

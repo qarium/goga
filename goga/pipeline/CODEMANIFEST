@@ -140,25 +140,6 @@ Usages:
     properly installed image — when a default is missing AND no inline
     override is supplied for the corresponding role, materialization
     fails with a readable error before launch.
-  default_skin: |
-    The goga dashboard skin ships inside the installed goga package at
-    goga/assets/afm/skin/ — a flat directory of skin files (currently
-    index.css, goga.css, favicon.png, and title.txt). The afm
-    configuration the run coordination writes points the engine's
-    skin_dir at /home/goga/.afm/skins/goga (the static field, the very
-    directory that must hold index.css for afm to serve the custom skin;
-    the engine-builtin theme is the fallback when it does not), and the skin
-    materialization copies the packaged
-    directory verbatim into /home/goga/.afm/skins/goga/ on every launch
-    (validate-all, then reset, then copy — a missing or empty packaged
-    directory is one strict pre-run error that never wipes the
-    previously materialized skin). Resolution from the installed package
-    location is an implementation detail of the same shape as
-    `default_prompts` — the consumer may use any standard mechanism
-    that yields the absolute path to the package's goga/assets/afm/skin/
-    directory at runtime. The file set is whatever the package carries:
-    no fixed-name requirement beyond a non-empty directory, so the skin
-    evolves with the package without a contract change.
 
 Annotations: |
   The `convention` practice is used for:
@@ -177,8 +158,7 @@ Annotations: |
 
   The run interior arrives through afm-facing machinery of this cell: the
   afm configuration write registers goga's own observer hook on every
-  launch, the dashboard skin materialization populates the skins directory
-  the written configuration points at (per `default_skin`), and the hook
+  launch, and the hook
   entry of the in-container CLI bridges the lifecycle
   events onto the platform — one short-lived process per event, the
   curated vocabulary mapped in one place, the emission delivered through
@@ -232,8 +212,7 @@ Annotations: |
 
   The run coordination owns the in-container run parameters: the opening
   load-and-amend of the project configuration (the effective configuration
-  feeds everything downstream), the afm configuration authorship, the afm
-  home's dashboard-skin materialization (per `default_skin`), and the
+  feeds everything downstream), the afm configuration authorship, and the
   launch environment composition around the afm launch. The config amendment
   delivery of the load moment follows the one-action-two-moments rule — the
   same action, vocabulary, and semantics as the host delivery; each side
@@ -266,13 +245,6 @@ Annotations: |
   Prompt materialization step: after compilation, run coordination
   materializes the four default agent prompt files (per `default_prompts`)
   into <AFM_DIR>/prompts/ and applies per-role inline overrides.
-
-  Skin materialization step: after the afm configuration write, run
-  coordination materializes the packaged goga dashboard skin (per
-  `default_skin`) into /home/goga/.afm/skins/goga/ — the very directory
-  the written skin_dir points at, served wholesale by afm as the active
-  skin while it holds index.css (the engine-builtin theme is the
-  fallback when it does not).
 
   Informational surface: the overview lists every discovered pipeline with
   its description from the DSL header; the card reports the name, the
@@ -858,8 +830,6 @@ Annotations: |
     Apply `compile-flow` for the compilation step contract and the documents
     tuple.
     Apply `default_prompts` for resolving the packaged default prompt files.
-    Apply `default_skin` for resolving the packaged dashboard skin and its
-    materialization target.
     Apply `afm` for the written afm configuration-file contract.
     Apply `resolve-wrapper-path` for the agent command resolution inside
     `write_afm_config`.
@@ -976,11 +946,7 @@ Annotations: |
         the documents, and a collaboration pre-run error (an
         unresolvable assistant agent name or an illegal env key) fails
         the launch with a clean error naming the assistant and its
-        authoring site before any events fire; then materialize the
-        packaged goga dashboard skin via `materialize_afm_skin` (per
-        `default_skin`) into /home/goga/.afm/skins/goga/ — the same
-        failure window (no events have fired), a missing packaged skin
-        failing the launch with a clean error
+        authoring site before any events fire
     18. Order the compiled stages via `order_stages` and build one
         `CompositionStage` per ordered stage — id from the `FlowStage` id,
         title from the `FlowStage` name
@@ -1111,11 +1077,6 @@ Annotations: |
       the effective workflow document — the profile set derives from the
       flow's references, the declarations from the workflow; a
       collaboration pre-run error fires no events and afm never launches
-    - The packaged goga dashboard skin is materialized exactly once per
-      run, immediately after the configuration write and before any run
-      event fires, via `materialize_afm_skin`; a missing or empty
-      packaged skin is one clean pre-run error — no events fire, afm
-      never launches, and the previously materialized skin survives
     - The launch layer applies to the afm subprocess only, through the env
       parameter of `run_flow` — engine-variable keys never enter the layer,
       and the container's process environment is never mutated
@@ -1152,9 +1113,6 @@ Annotations: |
     - Do not write the afm configuration anywhere but the fixed in-container
       home path — never in the project directory, never in the afm state
       directory
-    - Do not materialize the skin anywhere but the fixed in-container home
-      skins path — never in the project directory, never in the afm state
-      directory, never under /workspace
     - Do not write inline prompt overrides into the compiled flow-file
     - Do not delete skipped stages or rewrite depends_on — `compile_flow`
       does both
@@ -1225,11 +1183,8 @@ Annotations: |
        internal proxy provider, the in-container prompts directory, the
        disabled dashboard stage-addition (add_stage.enabled false — the
        stage set presented to the engine stays exactly the compiled
-       pipeline), and the engine's custom skin directory (skin_dir
-       /home/goga/.afm/skins/goga — served wholesale as the active skin
-       while it holds index.css; the engine-builtin theme is the fallback
-       when it does not; the run coordination materializes the packaged
-       skin there per `default_skin`); and the observer hook entry — the
+       pipeline), and the dashboard theme (theme goga — the engine-builtin
+       goga dashboard theme); and the observer hook entry — the
        stable id goga, the in-container hook command of this package's
        CLI, the all-events subscription, the inherited environment, and
        the afm default timeout and retries
@@ -1327,9 +1282,9 @@ Annotations: |
     - add_stage.enabled false is written unconditionally on every launch
       — the dashboard of a goga-managed run accepts no out-of-model stage
       addition
-    - skin_dir is written unconditionally on every launch — the
-      goga-managed skin directory it names is served as the active skin
-      whenever it holds index.css
+    - theme goga is written unconditionally on every launch — the
+      engine-builtin goga dashboard theme is the active dashboard
+      presentation of a goga-managed run
     - Assistant env delivery keys on a non-empty effective map only —
       None and {} both mean "no closure"; delegate materializes False
       when the effective value is None
@@ -1346,13 +1301,11 @@ Annotations: |
     Constraints:
     - Do not write a bare agent name as a client or profile command —
       always the resolved absolute wrapper path or closure path
-    - Do not derive the prompts directory value, the skin directory
-      value (skin_dir), or the hook entry values from arguments or
-      configuration fields — all three are fixed
+    - Do not derive the prompts directory value, the theme value, or the
+      hook entry values from arguments or configuration fields — all
+      three are fixed
     - Do not create or manage the prompts directory — the run coordination
       materializes it
-    - Do not create or manage the skin directory the skin_dir field
-      names — the run coordination materializes the skin into it
     - Do not print any part of the written content
     - Do not write collaboration profiles from the workflow alone — the
       compiled flow decides which ids exist
@@ -1366,59 +1319,6 @@ Annotations: |
       pipeline document — it carries content and engagement only;
       delivery fields come from the workflow entry addressing the name
       or the global fallback
-
-"materialize_afm_skin() -> skin_dir: Path":
-  location: afm_skin.py
-  annotations: |
-    Materialize the packaged goga dashboard skin into the afm skins
-    directory in-container before the afm launch — the flat per-launch
-    copy of the very directory the written skin_dir points at, served
-    wholesale by afm as the active skin while it holds index.css (the
-    engine-builtin theme is the fallback when it does not), so the
-    dashboard shows the packaged skin instead of the engine's built-in
-    copy.
-
-    `skin_dir`: the materialized skin directory
-                (/home/goga/.afm/skins/goga)
-
-    Apply `convention` for docstring style and intra-package imports.
-    Apply `default_skin` for the packaged skin directory, its file set,
-    and the fixed materialization target.
-
-    Algorithm:
-    1. Resolve the packaged skin directory per `default_skin` — relative
-       to this module, so it holds in an installed image regardless of
-       CWD/AFM_DIR
-    2. Validate BEFORE touching the target: collect the regular files of
-       the packaged directory; a missing directory or one with no regular
-       file is one strict pre-run error (the installed package is
-       damaged) raised with a readable message — the target directory is
-       never touched, so a previously materialized skin survives
-    3. Reset the skin entry /home/goga/.afm/skins/goga/ — the whole file
-       set is regenerated per launch, so a removed packaged file never
-       lingers as a stale dashboard artifact
-    4. Copy every collected file flat into the reset entry
-    5. Return the materialized skin directory path
-
-    Requirements:
-    - Validate-all precedes wipe-and-write — a failed validation never
-      wipes the previously materialized skin
-    - The materialized file set is exactly the packaged directory's
-      regular files — verbatim contents, flat copy, no transformation
-    - Idempotent per launch — a repeated invocation resets and rewrites
-      the same content
-    - The skin lands only at the fixed home skins path — never in the
-      project directory, never in the afm state directory, never under
-      /workspace
-
-    Constraints:
-    - Do not derive the skin directory value (the skin_dir target) from
-      arguments or configuration fields — it is fixed
-    - Do not create or manage the afm configuration file — the
-      configuration write is `write_afm_config`
-    - Do not read the engine's built-in skins — the packaged directory is
-      the single source
-    - Do not print any part of the copied content
 
 "apply_skip_stages(workflow: WorkflowDocument | None, skip_stages: list[str]) -> workflow: WorkflowDocument | None":
   location: apply_skip_stages.py
@@ -1972,7 +1872,7 @@ Description: |
   configuration load-and-amend, the afm configuration authorship with
   the observer-hook registration and the collaboration plumbing
   (the static runtime-context head, generated helper profiles, and the
-  task budget), the dashboard-skin materialization of the afm home, the
+  task budget), the
   workflow-global run-settings resolution (the effective global agent
   and the launch env base), and the launch environment composition —
   the per-stage env delivery

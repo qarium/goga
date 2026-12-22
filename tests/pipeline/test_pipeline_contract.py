@@ -81,15 +81,14 @@ class TestPipelineFacade:
         """__all__ keeps the alphabetical ordering convention (uppercase first)."""
         assert pipeline_facade.__all__ == sorted(pipeline_facade.__all__)
 
-    def test_facade_all_has_twenty_one_names(self) -> None:
-        """Fifteen pre-bridge names, the four bridge routines, the afm skin materializer, the gate env delivery."""
-        assert len(pipeline_facade.__all__) == 21
+    def test_facade_all_has_twenty_names(self) -> None:
+        """Fifteen pre-bridge names, the four bridge routines, and the gate env delivery."""
+        assert len(pipeline_facade.__all__) == 20
         for name in BRIDGE_FACADE_NAMES:
             assert name in pipeline_facade.__all__
         assert "write_afm_config" in pipeline_facade.__all__
         assert "apply_stage_env_wrappers" in pipeline_facade.__all__
         assert "apply_gate_env_wrappers" in pipeline_facade.__all__
-        assert "materialize_afm_skin" in pipeline_facade.__all__
 
     def test_facade_preserves_pre_existing_names(self) -> None:
         """The six names exported before the pipeline-info work stay exported."""
@@ -116,7 +115,7 @@ class TestPipelineFacade:
         for name in BRIDGE_FACADE_NAMES:
             assert name in pipeline_facade.__all__
 
-        assert len(pipeline_facade.__all__) == 21
+        assert len(pipeline_facade.__all__) == 20
         assert callable(pipeline_facade.run_pipeline)
         assert callable(pipeline_facade.describe_pipeline)
         assert root_facade.__all__ == ["AST", "app"]

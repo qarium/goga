@@ -21,7 +21,6 @@ from ..history import (
     resolve_topic_status,
 )
 from .afm_config import write_afm_config
-from .afm_skin import materialize_afm_skin
 from .apply_skip_stages import apply_skip_stages
 from .compiler import PipelineRoles, compile_flow, parse_dsl, translate_role
 from .gate_env_wrappers import apply_gate_env_wrappers
@@ -285,14 +284,7 @@ def run_pipeline(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917, C901 — the 24-s
             raised before the prompts directory is wiped.
         OSError: Propagated unchanged from :func:`write_afm_config` when the
             in-container home directory is unwritable (step 17, before the
-            run-creation facts — no events have fired); also propagated from
-            :func:`materialize_afm_skin` (step 17) when the skins directory
-            cannot be written.
-        ValueError: When the packaged goga dashboard skin is missing or empty
-            (step 17), propagated unchanged from
-            :func:`materialize_afm_skin` before the target directory is
-            touched and before the run-creation facts — no events have fired,
-            afm never launches.
+            run-creation facts — no events have fired).
         WorkflowSyntaxError: On a structural defect in a resolved workflow-file,
             propagated unchanged from :func:`parse_workflow` (step 8) when
             ``no_workflow`` is ``False`` and the resolved workflow-file exists
@@ -531,14 +523,6 @@ def run_pipeline(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917, C901 — the 24-s
     # propagate — declared error semantics; this precedes the run-creation
     # facts, so no events have fired.
     write_afm_config(effective_agent, flow_doc, overlay.workflow, pipeline_doc)
-
-    # Step 17 (continued): materialize the packaged goga dashboard skin into
-    # the skins directory the just-written ``skin_dir`` field points at — the
-    # flat per-launch copy the engine serves wholesale as the active skin.
-    # Same failure window as the config write: a
-    # missing packaged skin (a ``ValueError``) or an unwritable home (an
-    # ``OSError``) is a clean pre-run error — no events have fired yet.
-    materialize_afm_skin()
 
     # Step 18: the composition — one row per ordered compiled stage, as the card
     # shows them, built from the same compilation the run executes.

@@ -42,10 +42,6 @@ _afm_config_module = sys.modules["goga.pipeline.afm_config"]
 # chmods /tmp/goga-gate-env on the host.
 _gate_env_wrappers_module = sys.modules["goga.pipeline.gate_env_wrappers"]
 
-# goga.pipeline.afm_skin carries no facade shadowing, but its module constant
-# is patched the same direct way for symmetry with the two above.
-_afm_skin_module = sys.modules["goga.pipeline.afm_skin"]
-
 # The four materialized afm prompt-file stems. The first three resolve from the
 # overridable roles (planner/executor/reviewer) via translate_role; summary is a
 # separate, always-default channel. These are output-side afm names, not role
@@ -81,10 +77,7 @@ def _in_container_run_context(
       chmods ``/tmp/goga-assistant-env`` on the host;
     - the fixed closure-base constant of the gate env wrappers redirects
       into the tmp tree the same way, so no test creates or chmods
-      ``/tmp/goga-gate-env`` on the host;
-    - the fixed skins-base constant of the afm skin materialization
-      redirects into the tmp tree too, so no test writes the real
-      ``~/.afm/skins``.
+      ``/tmp/goga-gate-env`` on the host.
 
     A test's own patching always wins: its ``monkeypatch``/``pin`` calls run
     after this autouse fixture.
@@ -96,7 +89,6 @@ def _in_container_run_context(
     monkeypatch.setattr(_afm_config_module, "_AFM_CONFIG_PATH", tmp_path / ".afm-home" / "config.yaml")
     monkeypatch.setattr(_afm_config_module, "_CLOSURE_BASE", tmp_path / "goga-assistant-env")
     monkeypatch.setattr(_gate_env_wrappers_module, "_GATE_WRAPPER_BASE", tmp_path / "goga-gate-env")
-    monkeypatch.setattr(_afm_skin_module, "_SKINS_TARGET_BASE", tmp_path / ".afm-home" / "skins")
 
 
 @pytest.fixture
@@ -131,28 +123,6 @@ def closure_base(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     base = tmp_path / "goga-assistant-env"
     monkeypatch.setattr(_afm_config_module, "_CLOSURE_BASE", base)
     return base
-
-
-@pytest.fixture
-def skin_base(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Redirect the fixed skins-base constant into the tmp tree.
-
-    The materializer writes at ``/home/goga/.afm/skins`` — a container-only
-    path. The fixed base constant is patched (never the filesystem root), so
-    the materialized skin lands under pytest's tmp_path instead.
-    """
-    base = tmp_path / ".afm-home" / "skins"
-    monkeypatch.setattr(_afm_skin_module, "_SKINS_TARGET_BASE", base)
-    return base
-
-
-@pytest.fixture
-def packaged_skin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Redirect the packaged-dir resolver at a tmp source and seed it with one file."""
-    source = tmp_path / "packaged-skin"
-    write_skin(source, names=("index.css",))
-    patch_skin_source(monkeypatch, source)
-    return source
 
 
 @pytest.fixture
@@ -220,15 +190,3 @@ def write_defaults(defaults_dir: Path, stems: tuple[str, ...] = PROMPT_STEMS) ->
 def patch_defaults(monkeypatch: pytest.MonkeyPatch, defaults_dir: Path) -> None:
     """Redirect run_pipeline's default-prompt resolver at a tmp defaults dir."""
     monkeypatch.setattr(_run_pipeline_module, "_resolve_defaults_dir", lambda: defaults_dir)
-
-
-def write_skin(source_dir: Path, names: tuple[str, ...] = ("index.css", "title.txt")) -> None:
-    """Write placeholder skin files for the given names into source_dir."""
-    source_dir.mkdir(parents=True, exist_ok=True)
-    for name in names:
-        (source_dir / name).write_text(f"skin {name}\n")
-
-
-def patch_skin_source(monkeypatch: pytest.MonkeyPatch, source_dir: Path) -> None:
-    """Redirect the afm skin materializer's packaged-dir resolver at a tmp dir."""
-    monkeypatch.setattr(_afm_skin_module, "_resolve_packaged_skin_dir", lambda: source_dir)

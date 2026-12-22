@@ -18,11 +18,6 @@ logger = logging.getLogger(__name__)
 
 _AFM_CONFIG_PATH = Path("/home/goga/.afm/config.yaml")
 _PROMPTS_DIR = "/home/goga/pipeline/prompts"
-# The engine's custom skin directory: afm serves it wholesale as the active
-# skin only while it holds index.css DIRECTLY inside (the engine's builtin
-# theme is then just the fallback). Must equal _SKINS_TARGET_BASE/_SKIN_NAME of
-# afm_skin.
-_SKIN_DIR = "/home/goga/.afm/skins/goga"
 
 # The collaboration execution context goga always declares — every command the
 # engine spawns for the run (client and generated profiles alike) is an
@@ -442,12 +437,8 @@ def write_afm_config(
         ``open_browser: false``, ``proxy.enabled: false``, ``prompts_dir:
         /home/goga/pipeline/prompts``, ``add_stage.enabled: false`` (the
         disabled dashboard stage-addition — the stage set presented to the
-        engine stays exactly the compiled pipeline), and ``skin_dir:
-        /home/goga/.afm/skins/goga`` (the engine's custom skin directory —
-        afm serves it wholesale as the active skin while it holds
-        ``index.css``; the packaged goga skin is materialized there by the
-        run coordination on every launch, and the engine's builtin theme
-        names the fallback used only when it does not) — never configurable
+        engine stays exactly the compiled pipeline), and ``theme: goga``
+        (the engine-builtin goga dashboard theme) — never configurable
         through the project configuration or the CLI — the ``command_names``
         map, written only when non-empty: every generated command — the
         resolved client wrapper and each profile command, wrapper or closure
@@ -490,12 +481,11 @@ def write_afm_config(
 
     content.update(
         {
-            # "theme": "goga-old",
+            "theme": "goga",
             "open_browser": False,
             "proxy": {"enabled": False},
             "prompts_dir": _PROMPTS_DIR,
             "add_stage": {"enabled": False},
-            "skin_dir": _SKIN_DIR,
         }
     )
     content["hooks"] = [

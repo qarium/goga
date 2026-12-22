@@ -5,7 +5,7 @@ workflow from the CLI-provided decision under the profile activation context, me
 workflow amendment through the
 pipeline hooks zone, compiles the pipeline-file to an afm flow-file via `compile_flow`, applies the per-stage env
 wrappers as a targeted post-compile patch of the written flow-file, materializes the four agent
-prompt files, writes the afm configuration file, materializes the packaged goga dashboard skin,
+prompt files, writes the afm configuration file,
 emits the run-creation facts, launches afm via `run_flow` with the
 composed launch layer, and emits the run-completion facts on its return.
 
@@ -56,9 +56,8 @@ written only when an agent resolves, so per-stage workflow agents or
 afm's own defaults cover the
 absent global default — plus the five static fields (open_browser, proxy.enabled,
 prompts_dir, add_stage.enabled=false — the dashboard stage-addition is off for goga-managed runs — and
-skin_dir=/home/goga/.afm/skins/goga — the engine's custom skin directory, served wholesale as the
-active skin while it holds `index.css`; no `theme` is written, so the engine-builtin theme is the
-fallback) and the `command_names` map — every generated command (the client wrapper and each
+theme=goga — the engine-builtin goga dashboard theme, the active dashboard presentation of a
+goga-managed run) and the `command_names` map — every generated command (the client wrapper and each
 profile command, wrapper or closure alike) labeled with the bare agent id of its underlying
 `<agent>-as-claude.sh` wrapper; written only when non-empty — at the fixed
 in-container home path (`/home/goga/.afm/config.yaml`, independent of `AFM_DIR`).
@@ -83,20 +82,6 @@ the workflow extension entry addressing its name (else the effective
 global agent), with the authoring site named by any strict pre-run
 error; assistant env travels through regenerated closures whose paths
 become the profile commands.
-
-## afm skin materialization
-
-Immediately after the configuration write the coordination materializes
-the packaged goga dashboard skin via `materialize_afm_skin`: the flat
-files of the installed package's `goga/assets/afm/skin/` directory are
-copied verbatim into `/home/goga/.afm/skins/goga/` (validate-all, then
-reset, then copy — so the file set is regenerated per launch and a stale
-file never lingers). This repopulates the very directory the written
-`skin_dir` points at, so the dashboard always shows the goga-managed
-skin instead of the engine's built-in one. A missing or empty
-packaged skin directory is one strict pre-run error — afm never launches,
-no run events fire, and the previously materialized skin survives the
-failed validation.
 
 The write also registers goga's own observer hook in the global layer of the file: `id: goga`,
 `command: python3 -m goga.pipeline hook`, `events: all`, `inherit_env: true`, and the afm
@@ -196,7 +181,7 @@ require their own `agent` — the global agent is not their fallback.
 ## Run events
 
 `run_created` fires immediately before the runner launch — after compilation, prompt
-materialization, the afm configuration write, and the skin materialization. `run_completed`
+materialization, and the afm configuration write. `run_completed`
 fires on every launch-attempt
 return — zero, non-zero, and spawn failures (126/127) alike — with the work statuses recomputed
 at the completion moment and the actual exit code. Both notifications are soft: a failing hook

@@ -87,8 +87,7 @@ in-container `amend_config` delivery); a bare agent name is never written.
 | `proxy`         | map    | Outbound proxy settings. Surfaces at least `proxy.enabled: bool` — when `false`, afm does not use its own internal outbound proxy provider. The goga in-container run coordination always writes `proxy.enabled: false`: goga manages the outbound proxy through the container env-file (`HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`), so afm's own internal proxy provider must stay off to avoid the two layers colliding. |
 | `server`        | str    | Server-side settings                                             |
 | `open_browser`  | bool   | Whether afm opens the dashboard in a browser on start. The goga in-container run coordination always writes `open_browser: false`: the dashboard runs inside a container and is reached via the host-printed http://localhost:<port> URL, so an in-container browser launch has no effect. |
-| `theme`         | str    | Dashboard theme name. The goga in-container run coordination writes no `theme` — the goga-managed `skin_dir` carries the presentation, and the engine-builtin theme remains the fallback used when the skin directory does not hold `index.css`. |
-| `skin_dir`      | str    | The engine's custom skin directory. When set and holding `index.css` directly inside, afm serves the directory wholesale as the active dashboard skin instead of its built-in copy; `theme` then only names the engine-builtin fallback skin used when the directory does not hold `index.css`. The goga in-container run coordination always writes `skin_dir: /home/goga/.afm/skins/goga` and materializes the packaged goga skin into that directory on every launch (`goga/assets/afm/skin/` in the installed package is the source), so the dashboard always shows the goga-managed skin. |
+| `theme`         | str    | Dashboard theme name. The goga in-container run coordination always writes `theme: goga` — the engine's builtin goga dashboard theme, the active presentation of every goga-managed run. |
 | `command_names` | map[str]str | Command-path → display-name labels. The dashboard derives its per-command labels from this map and otherwise falls back to the command's file base name (an unmapped command can surface as an unknown label). The goga in-container run coordination writes it — only when non-empty — mapping every generated command (the resolved client wrapper and each generated profile command, wrapper or env closure alike) to the bare agent id of its underlying `<agent>-as-claude.sh` wrapper (e.g. `/home/goga/bin/claude-as-claude.sh` → `claude`), so a `claude-as-claude.sh` wrapper never shows as a file name. |
 | `add_stage`     | map    | Governs the dashboard's stage-addition capability. A map with a single `enabled` (bool) key; `enabled: false` makes the run's stage set immutable from the dashboard (the "add stage" capability is off for the run). Verified on v2.0.9 (`yaml:"add_stage,omitempty"` with a nested `enabled` field). |
 
@@ -349,8 +348,6 @@ Each invocation receives the full event as JSON on stdin:
 ```
 ~/.afm/
 ├── config.yaml                # optional; afm falls back to defaults when missing
-├── skins/                     # dashboard skins base; goga materializes
-│   └── goga/                  # the packaged skin here per launch (`skin_dir`)
 └── flows/                     # flow *.yaml files discovered by `afm list`
 ```
 
@@ -554,8 +551,7 @@ The host does:
 
    The entrypoint (the in-container run coordination) performs the load-and-amend of
    the project configuration, writes the whole `~/.afm/config.yaml` before launching
-   afm, materializes the packaged goga dashboard skin into
-   `/home/goga/.afm/skins/goga/`, and then invokes `afm run --port <port>
+   afm, and then invokes `afm run --port <port>
    <flow_path>`. The written file
    carries `client.command: /home/goga/bin/<agent>-as-claude.sh` (an absolute
    in-container wrapper path matching the `*-as-claude.sh` convention, resolved from
@@ -576,11 +572,8 @@ The host does:
    prompt directory regardless of whether the pipeline-file customizes any
    prompt), `add_stage.enabled: false` (the run's stage set stays exactly the
    compiled pipeline — the dashboard accepts no out-of-model stage addition),
-   and `skin_dir: /home/goga/.afm/skins/goga` (the engine's custom skin
-   directory, served wholesale as the active skin while it holds
-   `index.css` — no `theme` is written, so the engine-builtin theme is the
-   fallback; populated from the installed package's
-   `goga/assets/afm/skin/` on every launch), plus the `command_names` map
+   and `theme: goga` (the engine-builtin goga dashboard theme — the active
+   presentation of every goga-managed run), plus the `command_names` map
    labeling every generated command (the client wrapper and each profile
    command, wrapper or closure alike) with the bare agent id of its
    underlying `<agent>-as-claude.sh` wrapper — written only when non-empty —

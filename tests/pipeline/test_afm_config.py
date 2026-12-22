@@ -77,30 +77,28 @@ class TestWriteAfmConfigContract:
         """The written config parses as YAML carrying the FIVE static fields.
 
         ``add_stage.enabled false`` — the disabled dashboard stage-addition —
-        and ``skin_dir`` — the engine's custom skin directory, served
-        wholesale as the active skin while it holds ``index.css`` — join the
-        three pre-existing statics, written unconditionally on every launch
-        (the stage set presented to the engine stays exactly the compiled
-        pipeline; the skin is materialized there by the run coordination;
-        no ``theme`` is written — the engine-builtin theme is the fallback
-        when the skin directory does not hold ``index.css``).
+        and ``theme: goga`` — the engine-builtin goga dashboard theme — join
+        the three pre-existing statics, written unconditionally on every
+        launch (the stage set presented to the engine stays exactly the
+        compiled pipeline; the goga theme is the active dashboard
+        presentation; no custom skin directory is written).
         """
         write_afm_config(None)
 
         data = yaml.safe_load(config_path.read_text())
 
-        assert "theme" not in data
+        assert data["theme"] == "goga"
         assert data["open_browser"] is False
         assert data["proxy"] == {"enabled": False}
         assert data["prompts_dir"] == "/home/goga/pipeline/prompts"
         assert data["add_stage"] == {"enabled": False}
-        assert data["skin_dir"] == "/home/goga/.afm/skins/goga"
+        assert "skin_dir" not in data
         assert set(data) == {
+            "theme",
             "open_browser",
             "proxy",
             "prompts_dir",
             "add_stage",
-            "skin_dir",
             "hooks",
             "collaboration",
         }
@@ -135,11 +133,11 @@ class TestWriteAfmConfigLogic:
         assert data == {
             "client": {"command": "/home/goga/bin/codex-as-claude.sh"},
             "command_names": {"/home/goga/bin/codex-as-claude.sh": "codex"},
+            "theme": "goga",
             "open_browser": False,
             "proxy": {"enabled": False},
             "prompts_dir": "/home/goga/pipeline/prompts",
             "add_stage": {"enabled": False},
-            "skin_dir": "/home/goga/.afm/skins/goga",
             "hooks": [_OBSERVER_HOOK],
             "collaboration": {"runtime_context": "wrapper", "hide_attach_helpers": True},
         }
@@ -158,11 +156,11 @@ class TestWriteAfmConfigLogic:
         assert "client" not in data
         assert "command_names" not in data
         assert set(data) == {
+            "theme",
             "open_browser",
             "proxy",
             "prompts_dir",
             "add_stage",
-            "skin_dir",
             "hooks",
             "collaboration",
         }
@@ -183,11 +181,11 @@ class TestWriteAfmConfigLogic:
         assert set(second) == {
             "client",
             "command_names",
+            "theme",
             "open_browser",
             "proxy",
             "prompts_dir",
             "add_stage",
-            "skin_dir",
             "hooks",
             "collaboration",
         }
@@ -215,7 +213,7 @@ class TestWriteAfmConfigLogic:
         ]
         assert set(parsed["hooks"][0]) == {"id", "events", "command", "inherit_env"}
         assert parsed["client"]["command"] == "/home/goga/bin/codex-as-claude.sh"
-        assert "theme" not in parsed
+        assert parsed["theme"] == "goga"
         assert parsed["open_browser"] is False
         assert parsed["proxy"] == {"enabled": False}
         assert parsed["prompts_dir"] == "/home/goga/pipeline/prompts"
