@@ -106,8 +106,9 @@ description: Implement with baseline completion checks.
   title: Implement
   prompt: Implement the feature.
   gates:
-    - name: tests
+    - name: checks
       script:
+        - set -e
         - pytest tests/pipeline
         - ruff check .
     - name: review
@@ -135,6 +136,9 @@ Each step accepts exactly these fields:
 | `name` | non-empty string | yes | dashboard label |
 | `script` | non-empty string or non-empty list of non-empty strings | xor `prompt` | shell check; list items are joined with newlines |
 | `prompt` | non-empty string | xor `script` | AI-review instruction |
+
+AFM uses the exit status of the joined shell script. The example uses
+`set -e` to stop on the first failed command.
 
 An empty `gates: []` equals absence and produces `step.gates is None`.
 A non-list value such as `gates: null` raises `StructuralError` at

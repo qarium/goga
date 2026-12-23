@@ -468,7 +468,7 @@ class TestRunPipelineGlobalAgentResolution:
             mock.patch.object(_run_pipeline_module, "compile_flow", side_effect=_capture_compile),
             mock.patch.object(_run_pipeline_module, "run_flow", return_value=0),
             mock.patch.object(_run_pipeline_module, "apply_stage_env_wrappers", side_effect=_capture_stage_wrappers),
-            mock.patch.object(_run_pipeline_module, "apply_gate_env_wrappers", side_effect=_capture_gate_wrappers),
+            mock.patch.object(_run_pipeline_module, "_apply_gate_env_wrappers", side_effect=_capture_gate_wrappers),
             mock.patch.object(_run_pipeline_module, "write_afm_config", side_effect=_capture_write_config),
         ):
             exit_code = run_pipeline("deploy", project_dir, tmp_path / "user", 50321, **run_kwargs)

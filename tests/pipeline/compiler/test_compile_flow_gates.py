@@ -730,6 +730,24 @@ class TestCompileFlowGatesEmission:
 class TestCompileFlowGatesRejections:
     """Step 4.11 — the gates cross-reference checks over the working body."""
 
+    @pytest.mark.parametrize("gated_stage", ["build", "build-2"])
+    def test_gate_stage_id_collision_is_rejected(self, tmp_path: Path, gated_stage: str) -> None:
+        """A loop copy must never share a gate address with an original stage."""
+        body = {
+            "build": {"title": "Build", "prompt": "Build the package."},
+            "build-2": {"title": "Publish", "prompt": "Publish the package."},
+        }
+        body[gated_stage]["gates"] = [{"name": "test", "script": "make check"}]
+        pipeline_path = tmp_path / "pipeline.yml"
+        pipeline_path.write_text("name: Demo\ndescription: Demo pipeline\n---\n" + yaml.safe_dump(body))
+        flow_path = tmp_path / "flow.yml"
+        workflow = parse_workflow("stages:\n  build:\n    loop: 2\n")
+
+        with pytest.raises(StructuralError, match="duplicate stage id 'build-2' from 'build', 'build-2'"):
+            compile_flow(pipeline_path, flow_path, workflow=workflow)
+
+        assert not flow_path.exists()
+
     def test_gates_on_script_stage_rejected(self, tmp_path: Path) -> None:
         """A gate on a stage compiling to a script stage is a strict error naming the stage."""
         pipeline_text = "name: T\ndescription: T\n---\ns:\n  title: S\n  script: make check\n"

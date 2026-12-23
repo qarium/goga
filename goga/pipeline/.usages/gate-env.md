@@ -67,19 +67,17 @@ The engine withholds the author's Claude credentials — exactly
 command is not the bare alias `claude` (the AI-verify trust note: a bare
 `claude` verifier keeps its Claude credentials; every other command carries
 its own). A closure is never a bare command, so a `claude` AI step's closure
-re-injects the pair itself: the values present in the goga process
-environment at wrapper-generation time (the container entrypoint inherits
-the launch environment the engine re-distributes) are exported BENEATH the
-authored env, keeping the env-carrying reviewer authenticated exactly like
-the bare-alias form. An env-free `claude` step needs none of this — the
-compiler emits it as the bare `command: claude` and the engine passes the
-credentials natively.
+re-injects the pair from the effective AFM launch environment beneath the
+authored step env. The runner applies the same CLI, workflow, and configured
+overrides that it passes to AFM. Direct calls to `apply_gate_env_wrappers`
+use the process environment. An env-free `claude` step uses the bare
+`command: claude` and the engine passes the credentials natively.
 
 Layering and hygiene:
 
 - a key the authored env also sets is not re-injected — the authored value
   is the winner, one export line per key;
-- a key absent from the process environment contributes no export line (an
+- a key absent from the effective environment contributes no export line (an
   environment that authenticates stage agents elsewhere needs no
   re-injection);
 - only the two withheld keys are captured — a non-claude agent's closure

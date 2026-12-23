@@ -913,8 +913,9 @@ A shell step without an authored `timeout` carries the materialized default
 `1h`; an AI step materializes no timeout default. The `1h` is a goga-side
 product default, not an engine contract.
 
-A multi-command check authors as the script's lines — a list, joined with
-newlines into one multi-line script at parse time:
+Write a multi-command check as a list of script lines. The parser joins the
+lines into one shell script, and AFM uses its exit status. Here, `set -e` makes
+the check stop if either command fails.
 
 ```yaml
 stages:
@@ -922,6 +923,7 @@ stages:
     gates:
       - name: checks
         script:
+          - set -e
           - pytest ./
           - ruff check .
 ```
@@ -1010,12 +1012,11 @@ its own auth). goga honors it both ways:
 - an env-free `agent: claude` step compiles to the bare `command: claude`,
   so the engine passes the credentials natively;
 - an env-carrying `agent: claude` step gets its closure with the pair
-  re-injected: the values present in the goga process environment are
-  captured at wrapper-generation time and exported beneath the authored
-  env (a key the authored env also sets is not re-injected — the authored
-  value wins; a key absent from the environment contributes no line). The
-  pair lives only in the owner-only closure file (`/tmp/goga-gate-env`,
-  per-launch, container-local) and never in logs.
+  re-injected. The closure uses the effective AFM launch values, including
+  overrides from `pipeline.env`, workflow `env`, and `-e`. An authored step
+  value takes precedence for the same key. The pair lives only in the
+  owner-only closure file (`/tmp/goga-gate-env`, per-launch, container-local)
+  and never in logs.
 
 Other agents (`codex`, `cursor`, `opencode`, `qwen`, custom) are unaffected:
 their wrappers are format converters their CLI needs, and their own auth

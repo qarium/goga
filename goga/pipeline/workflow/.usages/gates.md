@@ -83,7 +83,8 @@ stages:
         timeout: 30m
 ```
 
-A multi-command check authors as the script's lines — a list:
+Write a multi-command check as a list of script lines. AFM uses the joined
+script's exit status. Here, `set -e` makes the check stop on the first failure.
 
 ```yaml
 stages:
@@ -91,6 +92,7 @@ stages:
     gates:
       - name: checks
         script:
+          - set -e
           - pytest ./
           - ruff check .
 ```

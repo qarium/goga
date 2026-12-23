@@ -296,6 +296,8 @@ is inert.
 
 - A skipped stage emits no gate.
 - Every loop-expanded copy receives the combined check list.
+- A flow with gates rejects final stage IDs shared by distinct source stages,
+  such as a loop-expanded ID that matches an original stage ID.
 - An extend-stage does not inherit pipeline gates from another stage; its
   checks come only from the workflow entry under its own stage name.
 - Gates on a script-only or planning-only stage are structural errors naming

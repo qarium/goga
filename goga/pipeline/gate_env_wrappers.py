@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import shlex
+from collections import ChainMap
 from pathlib import Path
 from urllib.parse import quote
 
@@ -40,11 +41,8 @@ _MAX_WRAPPER_NAME_BYTES = 255
 _CLAUDE_AGENT = "claude"
 
 # The credential keys the engine withholds from a non-bare AI verifier — the
-# exact pair afm documents and strips. Captured from the goga process
-# environment at closure-generation time (the container entrypoint inherits
-# the launch environment the engine itself re-distributes) and re-injected
-# beneath the authored env — a key the authored env also sets is dropped by
-# the caller, so the authored value wins and no key rides twice.
+# exact pair afm documents and strips. Captured from the environment afm
+# launches with and re-injected beneath the authored env.
 _WITHHELD_CLAUDE_CREDENTIAL_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL")
 
 # The serialized verify-step field line at an exact indent — the patch target.
@@ -151,16 +149,17 @@ def _select_gate_claims(
     return claims
 
 
-def _captured_claude_credentials() -> dict[str, str]:
-    """Capture the withheld credential pair from the process environment.
+def _captured_claude_credentials(launch_layer: dict[str, str]) -> dict[str, str]:
+    """Capture the withheld credential pair from the effective AFM environment.
+
+    Args:
+        launch_layer: The overrides passed to ``run_flow`` above the process environment.
 
     Returns:
-        The present subset of ``_WITHHELD_CLAUDE_CREDENTIAL_KEYS`` with the
-        process-environment values — a missing key contributes no export line
-        (an environment that authenticates the stage agents elsewhere needs
-        no re-injection here).
+        The present subset of ``_WITHHELD_CLAUDE_CREDENTIAL_KEYS`` with the effective values.
     """
-    return {key: os.environ[key] for key in _WITHHELD_CLAUDE_CREDENTIAL_KEYS if key in os.environ}
+    env = ChainMap(launch_layer, os.environ)
+    return {key: env[key] for key in _WITHHELD_CLAUDE_CREDENTIAL_KEYS if key in env}
 
 
 def _render_step_closure(
@@ -517,7 +516,11 @@ def _plan_gate_closures(
     return plans
 
 
-def _write_step_closures(base: Path, plans: dict[str, dict[int, tuple[int, WorkflowGateStep, Path]]]) -> None:
+def _write_step_closures(
+    base: Path,
+    plans: dict[str, dict[int, tuple[int, WorkflowGateStep, Path]]],
+    launch_layer: dict[str, str],
+) -> None:
     """Render and write one sh closure per planned step under the container-local base.
 
     Args:
@@ -526,6 +529,7 @@ def _write_step_closures(base: Path, plans: dict[str, dict[int, tuple[int, Workf
             step, wrapper path)) map planned by :func:`_plan_gate_closures`.
             The caller has already validated each address against the
             in-memory gate and the serialized flow text.
+        launch_layer: The AFM environment overrides used to capture Claude credentials.
 
     One owner-only closure per planned step: the authored env exported
     verbatim (a ``claude`` AI step re-injecting the captured credential pair
@@ -536,7 +540,7 @@ def _write_step_closures(base: Path, plans: dict[str, dict[int, tuple[int, Workf
     # so a pre-existing base never widens the closure visibility.
     base.chmod(0o700)
 
-    claude_credentials = _captured_claude_credentials()
+    claude_credentials = _captured_claude_credentials(launch_layer)
 
     for planned in plans.values():
         for _authored_index, step, path in planned.values():
@@ -590,6 +594,17 @@ def apply_gate_env_wrappers(
             verify step in memory or in the flow-file. These checks run
             before any wrapper file is written.
     """
+    return _apply_gate_env_wrappers(stages, workflow, flow_path, launch_layer={})
+
+
+def _apply_gate_env_wrappers(
+    stages: list[FlowStage],
+    workflow: WorkflowDocument | None,
+    flow_path: Path,
+    *,
+    launch_layer: dict[str, str],
+) -> list[FlowStage]:
+    """Deliver gate env using the same environment overrides as the AFM launch."""
     if workflow is None:
         return stages
 
@@ -610,7 +625,7 @@ def apply_gate_env_wrappers(
         for compiled_index, (_authored_index, _step, path) in planned.items():
             text = _patch_verify_step(text, stage_id, compiled_index, str(path))
 
-    _write_step_closures(_GATE_WRAPPER_BASE, plans)
+    _write_step_closures(_GATE_WRAPPER_BASE, plans, launch_layer)
     flow_path.write_text(text)
 
     logger.info("wrote gate env wrappers", extra={"stages": sorted(plans)})

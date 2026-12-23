@@ -215,16 +215,18 @@ implementation:
   title: Implement the change
   prompt: Implement the planned changes.
   gates:
-    - name: Local checks
-      script:
-        - pytest -q
-        - ruff check .
+    - name: Tests
+      script: pytest -q
+    - name: Lint
+      script: ruff check .
     - name: Review
       prompt: Review the diff for correctness.
 ```
 
 - A `script` check takes a non-blank string or a non-empty list of non-blank
-  strings. The compiler joins lists with newlines and emits a one-hour timeout.
+  strings. The compiler joins lists into one shell script and emits a one-hour
+  timeout. AFM uses the script's exit status. Add `set -e` before consecutive
+  commands such as `pytest` and `ruff` to stop on the first failure.
 - A `prompt` check takes a non-blank string. It uses the stage's workflow
   agent override first, then the workflow's global `agent`, then the configured
   `pipeline.agent`, then `claude`. The compiled check has no timeout field.

@@ -23,7 +23,7 @@ from ..history import (
 from .afm_config import write_afm_config
 from .apply_skip_stages import apply_skip_stages
 from .compiler import PipelineRoles, compile_flow, parse_dsl, translate_role
-from .gate_env_wrappers import apply_gate_env_wrappers
+from .gate_env_wrappers import _apply_gate_env_wrappers
 from .hooks import (
     CompositionStage,
     PipelineHooks,
@@ -490,6 +490,24 @@ def run_pipeline(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917, C901 — the 24-s
         global_agent=effective_agent,
     )
 
+    # Compose the AFM launch layer before generating gate wrappers so wrapped
+    # Claude checks see the same credentials as bare ones. CLI entries win over
+    # workflow env, which wins over configured pipeline env. Keep the existing
+    # error reporting point for a damaged CLI payload at step 20.
+    payload_error = None
+    try:
+        payload = decode_extra_env(os.environ.get("GOGA_EXTRA_ENV", ""))
+    except ValueError as exc:
+        payload = {}
+        payload_error = exc
+
+    workflow_env = overlay.workflow.env if overlay.workflow is not None else None
+    base = {**config.pipeline.env, **(workflow_env or {})}
+    launch_layer = {key: value for key, value in {**base, **payload}.items() if key not in _ENGINE_ENV_KEYS}
+
+    if resolved is not None and resolved.profile is not None:
+        launch_layer["GOGA_PROFILE"] = resolved.profile.name
+
     # Step 15: apply the per-stage env wrappers — a targeted post-compile
     # script/command rewrite of exactly the env-declaring stages in the
     # flow-file ``compile_flow`` just wrote. Each claimed stage receives one
@@ -507,7 +525,7 @@ def run_pipeline(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917, C901 — the 24-s
     # (both step kinds): each claimed step's ``run``/``command`` line in the
     # written flow-file is rewritten to its wrapper. A workflow declaring no
     # gate step env is neither read nor rewritten — byte-identical output.
-    apply_gate_env_wrappers(flow_doc.stages, overlay.workflow, flow_path)
+    _apply_gate_env_wrappers(flow_doc.stages, overlay.workflow, flow_path, launch_layer=launch_layer)
 
     # Step 16: materialize the four agent prompt files into <AFM_DIR>/prompts/.
     _materialize_prompts(afm_dir, pipeline_doc.header.roles)
@@ -556,41 +574,15 @@ def run_pipeline(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917, C901 — the 24-s
         },
     )
 
-    # Step 20: compose the afm launch environment layer — the decoded CLI
-    # entries applied ABOVE the effective launch env base, the key-wise
-    # merge of the effective pipeline.env task env layer with the overlay
-    # workflow's global env (an empty base when the config carries no
-    # section; a workflow key overrides the same-named
-    # configuration key, untouched configuration keys survive; explicit CLI
-    # input beats both global layers on key conflict), with the
-    # engine-variable keys dropped silently so launch mechanics and the goga
-    # carriage can never be overridden — a workflow env key colliding with
-    # the engine set drops with the same comprehension. The effective
-    # profile is then exported explicitly — the afm subprocess and its
-    # stages inherit it, so a build invoked inside the runtime picks the
-    # same profile up through its env channel. The layer travels only
-    # through ``run_flow``'s env parameter; the container's process
-    # environment is never mutated. A damaged payload is one clean error
-    # BEFORE the run-creation facts — no events fire, afm never launches,
-    # nothing is partially applied.
-    try:
-        payload = decode_extra_env(os.environ.get("GOGA_EXTRA_ENV", ""))
-    except ValueError as exc:
-        logger.error("cli environment payload damaged", extra={"reason": str(exc)})
-        print(f"Error: {exc}", file=sys.stderr)
+    # Step 20: report a damaged CLI env payload before the run-creation facts.
+    if payload_error is not None:
+        logger.error("cli environment payload damaged", extra={"reason": str(payload_error)})
+        print(f"Error: {payload_error}", file=sys.stderr)
         return 1
 
-    workflow_env = overlay.workflow.env if overlay.workflow is not None else None
-    base = {**config.pipeline.env, **(workflow_env or {})}
-
-    launch_layer = {key: value for key, value in {**base, **payload}.items() if key not in _ENGINE_ENV_KEYS}
-
-    if resolved is not None and resolved.profile is not None:
-        launch_layer["GOGA_PROFILE"] = resolved.profile.name
-
-    # Step 21: the run-creation facts immediately before the launch — now after
-    # the afm configuration write (step 17) and the layer composition (step
-    # 20) — soft, so a failing hook warns and the launch proceeds.
+    # Step 21: the run-creation facts immediately before the launch, after
+    # writing the AFM config and validating the launch layer. A failing hook
+    # warns and the launch proceeds.
     hooks.emit_run_created(
         pipeline=identity,
         decision=decision,

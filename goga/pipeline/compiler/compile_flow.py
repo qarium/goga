@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import logging
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -1895,8 +1896,7 @@ def _gates_emission(
             the group). Skipped stages are already removed, so their gates
             are never checked.
         expanded_ids: The base-name → produced-ids map from ``_expand_loops``
-            (every final id appears in exactly one produced-ids list).
-            Read-only input.
+            or the identity map for a workflow-less compile. Read-only input.
         global_agent: The caller-resolved effective global agent — the
             middle tier of the pipeline prompt step's agent chain. Consumed
             ONLY by the pipeline prompt converter; a workflow AI step never
@@ -1918,7 +1918,8 @@ def _gates_emission(
         stage contributed steps.
 
     Raises:
-        StructuralError: When a gated stage's body carries ``script``, when
+        StructuralError: When distinct source stages in a flow with gates share a final id,
+        when a gated stage's body carries ``script``, when
         its translated agents are exactly ``["planning"]``, when a pipeline
         check step is degenerate (see ``_verify_step_from_pipeline``), or
         when a workflow check step carries both or neither of
@@ -1927,13 +1928,21 @@ def _gates_emission(
         (the copies share shape), after skip removal and loop expansion.
     """
     settings = workflow.gates if workflow is not None else None
-    bodies = {step.name: step.body for step in expanded}
-    gates_by_id = {step.name: step.gates for step in expanded}
+    steps_by_id = {step.name: step for step in expanded}
+    if len(steps_by_id) < sum(map(len, expanded_ids.values())) and (
+        any(step.gates for step in expanded) or any(effective[name].gates for name in expanded_ids if name in effective)
+    ):
+        counts = Counter(stage_id for ids in expanded_ids.values() for stage_id in ids)
+        duplicate_id = next(stage_id for stage_id, count in counts.items() if count > 1)
+        sources = ", ".join(repr(base_name) for base_name, ids in expanded_ids.items() if duplicate_id in ids)
+        raise StructuralError(f"duplicate stage id {duplicate_id!r} from {sources}")
+
     verify_by_id: dict[str, FlowVerify] = {}
 
     for base_name, produced_ids in expanded_ids.items():
         wf = effective.get(base_name)
-        pipeline_gates = gates_by_id[produced_ids[0]] or []
+        first_step = steps_by_id[produced_ids[0]]
+        pipeline_gates = first_step.gates or []
         wf_gates = (wf.gates or []) if wf is not None else []
         combined = pipeline_gates + wf_gates
         if not combined:
@@ -1941,7 +1950,7 @@ def _gates_emission(
 
         # The first produced copy's body decides for the whole group — the
         # copies share shape (deep copies of one override-applied body).
-        _reject_gate_body(base_name, bodies[produced_ids[0]])
+        _reject_gate_body(base_name, first_step.body)
 
         stage_agent = wf.agent if wf is not None else None
         pipeline_steps = [
@@ -2749,7 +2758,8 @@ def compile_flow(  # noqa: PLR0913, PLR0917 — the six public parameters are th
             planning-only stage — the workflow sites read
             ``workflow.<site>`` and the pipeline declaration sites read
             ``pipeline.<stage>``), or on any gates check of
-            step 4.11 (a gate on a script or planning-only stage — the
+            step 4.11 (distinct source stages sharing a final id in a flow with gates;
+            a gate on a script or planning-only stage — the
             message names the bare stage id; a degenerate programmatic
             pipeline gate step; a workflow gate step carrying both or
             neither of ``script``/``agent``).
