@@ -17,6 +17,7 @@ from .phase_step import PhaseStep
 from .phases_body import PhasesBody
 from .pipeline_assistant import PipelineAssistant
 from .pipeline_document import PipelineDocument
+from .pipeline_gate_step import PipelineGateStep
 from .pipeline_header import PipelineHeader
 from .pipeline_roles import PipelineRoles
 from .serialize_flow import serialize_flow
@@ -39,6 +40,7 @@ __all__: list[str] = [
     "PhasesBody",
     "PipelineAssistant",
     "PipelineDocument",
+    "PipelineGateStep",
     "PipelineHeader",
     "PipelineRoles",
     "StageStep",

@@ -504,29 +504,43 @@ Exclusions and interplay (engine-owned — goga performs no cross-check):
   reason).
 - Older engines reject a gated flow at load — a downgrade is never silent.
 
-### goga's stance (decided in `.goga/history/2026/add-gates-to-workflow/adr.md`)
+### goga's stance
 
-- goga authors gates in the workflow-file only — the per-stage check-step
-  list (`workflow.stages.<name>.gates`) and the settings block
-  (`workflow.gates`) — and compiles them one-directionally into the stage
-  `verify`: `script` → `run`, `agent` → `command` (composed agent-aware: the
-  `claude` agent becomes the bare alias `claude` so the engine's verifier
-  credential exception applies; every other agent becomes the in-container
-  wrapper path `/home/goga/bin/<agent>-as-claude.sh`, no host-side
-  resolution), `patience` → `review_patience`, `max_iterations`
-  → `max_failures`, `fresh_correction` unchanged.
-- Authored keys only: goga materializes no settings defaults; a shell step
-  without an authored `timeout` carries the goga-side product default `1h`
-  (not an engine contract), an AI step materializes no timeout default.
-  When the settings block authored any key, every gated stage's `verify`
-  is the container form; otherwise the list form.
-- The flow-file is the single delivery channel — goga writes no engine
-  configuration for gates. The settings ride only on gated stages; the
-  settings block without per-stage steps is inert.
-- goga mirrors the engine's own exclusions with its own compile-time
-  messages (gates on script / planning-only stages; `gates` in an
-  extend-entry; `gates`/`verify` keys in a stage body) — strict authoring
-  validation on the goga side, exactly as for memory.
+- goga accepts baseline completion checks beside an original pipeline stage
+  (`gates`) and context-specific checks in the effective workflow
+  (`workflow.stages.<name>.gates`). Pipeline steps come first in authored
+  order, workflow steps second in authored order. The lists concatenate:
+  names are labels, not identities, and no override or deduplication occurs.
+  An empty list adds nothing and cannot clear the other source.
+- Pipeline steps use the restricted vocabulary `name` plus exactly one of
+  `script` or `prompt`. `agent`, `env`, `timeout`, unknown keys, and malformed
+  or empty payloads are structural errors naming the stage and step. Both
+  pipeline body formats support the same grammar; there is no top-level
+  pipeline `gates` block, and raw pipeline `verify` remains forbidden.
+- Compilation is one-directional into `verify`: pipeline `script` becomes
+  `run` with the goga-side default `1h`; pipeline `prompt` becomes an AI step
+  with no authored/default timeout. Workflow translation remains `script` →
+  `run`, explicit `agent` → `command`; the `claude` agent uses the bare alias
+  and every other agent uses `/home/goga/bin/<agent>-as-claude.sh`.
+- A pipeline prompt gate resolves its agent through the stage agent,
+  extend-entry agent where applicable, effective workflow global agent,
+  configured `pipeline.agent`, then AFM's default `claude`. A standalone
+  workflow AI gate still requires its own explicit agent.
+- Retry settings remain workflow-authored only: `patience` →
+  `review_patience`, `max_iterations` → `max_failures`, and
+  `fresh_correction` unchanged. Authored keys only are emitted. Settings ride
+  every effectively gated stage, including pipeline-only gates; without
+  settings the list form retains AFM defaults, and settings without steps
+  are inert.
+- Gates on script-only and planning-only stages are strict errors. Skipping
+  a stage removes its gate; every loop-expanded copy carries the combined
+  list; an extend-stage does not inherit pipeline gates and authors checks
+  under its own workflow stage name.
+- The flow-file remains the single gate delivery channel. Pipeline steps
+  cannot author `env`; existing workflow gate env delivery and verifier
+  credential rules are unchanged. goga does not execute checks or interpret
+  retry, verdict, or waiver semantics. Gate-free pipelines compile
+  byte-identically, and existing workflow-gate behavior is preserved.
 
 ## Integration pattern — running afm in a container
 

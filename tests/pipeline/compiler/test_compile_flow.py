@@ -37,10 +37,10 @@ class TestCompileFlowContract:
         assert compile_flow is not None
 
     def test_compile_flow_signature(self) -> None:
-        """``compile_flow`` takes five parameters (``project_name`` added)."""
+        """``compile_flow`` takes six parameters (``global_agent`` added)."""
         parameters = list(inspect.signature(compile_flow).parameters)
 
-        assert parameters == ["pipeline_path", "flow_path", "workflow", "root_dir", "project_name"]
+        assert parameters == ["pipeline_path", "flow_path", "workflow", "root_dir", "project_name", "global_agent"]
 
     def test_compile_flow_workflow_kwarg_defaults_to_none(self) -> None:
         """The optional ``workflow`` parameter defaults to ``None``."""

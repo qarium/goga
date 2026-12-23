@@ -490,79 +490,42 @@ Annotations: |
   Use `assistants` for the authoring vocabulary of the consumed workflow
   instructions.
 
-  Gates compilation: the cell compiles a stage's authored check steps into the
-  engine's stage-completion gate — the verify field of the flow-file. The
-  translation is one-directional into the engine vocabulary: script → run
-  (a list-form script payload arrives from the parser already joined with
-  newlines into one multi-line string),
-  agent → command (composed agent-aware: the authored agent name claude
-  composes the BARE ALIAS claude — the engine withholds the author's
-  Claude credentials from any AI verifier whose command is not exactly the
-  bare alias, so the wrapper of the claude CLI (an invocation-shape wrapper,
-  no format conversion) never authenticates as a verifier; every other
-  agent composes the in-container wrapper path
-  /home/goga/bin/<agent>-as-claude.sh — composed directly, no host-side
-  resolution, no agent-name existence checks), patience →
-  review_patience, max_iterations → max_failures, fresh_correction unchanged;
-  name, prompt, and an authored timeout pass verbatim. A shell step without an
-  authored timeout carries the materialized "1h"; an AI step materializes no
-  timeout default — a goga-side product default, not an engine contract. A
-  check step carrying both or neither of script/agent, or carrying prompt
-  alongside script (the engine accepts prompt on AI steps only), is a
-  structural error with the parser's message ("gates step must carry
-  exactly one of script/agent in workflow.stages.<NAME>.gates[<i>]" /
-  "prompt is forbidden on a script gate step in
-  workflow.stages.<NAME>.gates[<i>]" — authored files hit the parser's own
-  checks first; a programmatic workflow, which a tool contribution delivers
-  through the overlay merge without a parse, reaches this cell unvalidated,
-  and the guard fires instead of composing a wrapper path over a None agent
-  or emitting a run+prompt step the engine rejects at load). An empty gates
-  list equals absence — the parser normalizes authored emptiness to None,
-  and the emission guard treats an empty programmatic list the same: no
-  verify key, no body check. When
-  the workflow-level gates settings block authored any key, every gated
-  stage's verify is the container form (the steps plus the authored settings,
-  authored keys only — no materialized settings); with no settings block
-  authored, a gated stage carries the steps alone (the list form). The
-  settings ride only on gated stages: ungated stages and the engine
-  configuration layers are never touched, and the settings block without
-  per-stage steps is inert. The verify key occupies the canonical fields slot
-  after assistants; inside the emitted block: steps, then the settings in the
-  fixed order max_failures, review_patience, fresh_correction; inside a step:
-  name, then run/command, then timeout, prompt. A step's authored env map
-  never reaches the emitted verify — the emission drops it silently; the
-  pipeline run coordination's gate wrapper generation consumes it (per the
-  stage-env precedent). Use `afm` for the emitted
-  verify contract; use `gates` for the authoring vocabulary of the consumed
-  instructions.
+  Gates compilation: the cell accepts ordered completion-check steps from
+  original pipeline stages and from the effective workflow, and compiles their
+  concatenation into the engine's stage verify field. Pipeline steps are the
+  baseline and precede workflow steps; neither source overrides or deduplicates
+  the other. Pipeline gates use the restricted name/script/prompt vocabulary;
+  workflow gates retain their own authoring contract. The compiler owns ordered
+  composition, engine-vocabulary translation, stage compatibility checks, and
+  prompt-step agent composition. Retry settings remain workflow-authored and
+  apply to every nonempty effective check list. Gate-free compilation retains
+  its existing output.
 
-  Gates cross-reference checks run here, over the working body after skip
-  removal: gates on a stage compiling to a script stage (its body carries
-  script) and gates on a planning-only stage (translated agents exactly
-  ["planning"]) are strict pre-run errors naming the stage — the engine
-  rejects both, and this cell surfaces them with its own messages. A check
-  step's script/agent exclusivity and prompt binding are re-checked here
-  defensively (see Gates compilation). An
-  authoring gates key and a raw verify key in a stage body (pipeline-file
-  stage or embedded extend-stage body) are strict compile errors directing
-  the author to workflow.stages — verify is a compiled-only key, authored
-  exclusively through the workflow stages block. An authoring
-  pre_completion key in a stage body is the same family of strict compile
-  error — the correction budget is computed from the stage's gate
-  assistants, never authored. The checks run once on the
-  original — every loop-expanded copy carries the same gate without
-  revalidation; the gates of a skipped stage drop silently (skip removal runs
-  first).
+  Use `afm` for the emitted verify contract and `gates` for the consumed
+  workflow authoring vocabulary. The parser owns pipeline gate grammar;
+  `compile_flow` owns the composition algorithm and defensive model checks for
+  every compilation, with or without a workflow. Typed original-stage gates are
+  legal; a raw unextracted gates key and raw verify remain defensive structural
+  errors. Stage compatibility, skip removal, loop copies, and extend-stage
+  isolation use the combined effective list as specified by `compile_flow`.
 
-  This cell performs NO engine-interplay validation — no cross-field checks
-  of engine constraints (the failure budget vs the patience value, the
-  effective ceiling) — and never interprets, counts, or re-implements gate
-  execution: sequencing, fail-fast, full-list re-runs, retry budgets, verdict
-  parsing, and waiver are engine behavior. The flow-file is the single
-  delivery channel — this cell writes no engine configuration for gates. A
-  gate-free workflow compiles byte-identically: no verify key anywhere, no
-  other key affected; the pipeline-file and the input representation are
-  never modified by gates authoring.
+  The verify key remains in the canonical stage-fields slot after assistants.
+  A container-form block emits steps, then max_failures, review_patience, and
+  fresh_correction; a step emits name, then run/command, then timeout and prompt.
+  Workflow env never reaches the emitted step, and pipeline steps have no env.
+  The agent name claude composes as the bare alias, preserving the engine's
+  credential channel; every other agent composes as the in-container wrapper
+  path without host-side resolution.
+
+  The cell does not execute checks or interpret retry, verdict, waiver, or
+  credential semantics. It performs no engine-interplay validation and writes no
+  engine gate configuration. Gate-free flows retain their existing output.
+  Workflow-only gates retain byte-identical output for unique final stage ids.
+
+  An authored pre_completion key in a stage body (pipeline-file stage or
+  embedded extend-stage body) remains a strict compile error of the same
+  family — the correction budget is computed from the stage's gate
+  assistants, never authored.
 
 ---
 
@@ -651,8 +614,9 @@ Annotations: |
     `format`: detected `BodyFormat` — PHASES or STAGES
     `body`: parsed body — `PhasesBody` when format is PHASES,
             `StagesBody` when format is STAGES. The body reflects the
-            ORIGINAL parsed body; workflow-applied reconstruction lives
-            only in `FlowStage` instances inside `FlowDocument`, never in
+            ORIGINAL parsed body, including typed original stage gates;
+            workflow-applied reconstruction and output defaults live only
+            in `FlowStage` instances inside `FlowDocument`, never in
             this field.
 
     Build the data model with the standard library dataclasses module
@@ -675,8 +639,9 @@ Annotations: |
       Detected body format — PHASES or STAGES.
     "body -> PhasesBody | StagesBody": |
       Parsed body. Type matches the format property above: PhasesBody
-      when PHASES, StagesBody otherwise. The ORIGINAL parsed body —
-      workflow-reconstructed stages live only in `FlowDocument`.
+      when PHASES, StagesBody otherwise. The ORIGINAL parsed body,
+      including typed original stage gates — workflow-reconstructed
+      stages live only in `FlowDocument`.
 
 "PipelineHeader(name: str, description: str, roles: PipelineRoles | None = None, repeatable: bool = False)":
   location: pipeline_header.py
@@ -776,7 +741,40 @@ Annotations: |
       Whether the helper's verdict holds stage completion; materialized
       false when not authored.
 
-"PhaseStep(name: str, title: str, body: dict[str, Any], assistants: dict[str, PipelineAssistant] | None = None)":
+"PipelineGateStep(name: str, script: str | None = None, prompt: str | None = None)":
+  location: pipeline_gate_step.py
+  annotations: |
+    Data model of one pipeline-file stage completion check. Constructed by
+    `parse_dsl`; carried in authored order by `PhaseStep` and `StageStep`;
+    consumed by `compile_flow`.
+
+    `name`: the check's required non-empty dashboard label
+    `script`: the shell check text, or None; a list-form payload arrives
+              already joined with newlines into one multi-line string
+    `prompt`: the AI-review instruction, or None
+
+    Use `convention` for the data-model rules. Use @dataclass(kw_only=True).
+
+    Requirements:
+    - `name` is required; `script` and `prompt` default to None
+    - Exactly one of `script`/`prompt` is not None on every parsed instance
+    - Field order is fixed: name, script, prompt
+
+    Constraints:
+    - Do not validate the authored payload here; `parse_dsl` enforces grammar
+    - Do not add agent, env, timeout, retry, or delivery fields
+    - Do not compose a command or materialize a timeout here
+    - Keep this model separate from `WorkflowGateStep` — do not broaden or
+      reuse the workflow model for the restricted pipeline vocabulary
+  properties:
+    "name -> str": |
+      The required check label, carried verbatim after validation.
+    "script -> str | None": |
+      The shell check text, or None for a prompt check.
+    "prompt -> str | None": |
+      The AI-review instruction, or None for a script check.
+
+"PhaseStep(name: str, title: str, body: dict[str, Any], assistants: dict[str, PipelineAssistant] | None = None, gates: list[PipelineGateStep] | None = None)":
   location: phase_step.py
   annotations: |
     One element of a phases-DSL body — a single dash-prefixed name list item.
@@ -790,6 +788,10 @@ Annotations: |
                   PipelineAssistant keyed by assistant name, in authored
                   order, or None when the source body carries no
                   assistants key or an empty map
+    `gates`: the stage's ordered pipeline completion checks, or None when
+             the source omits gates or authors an empty list. The parser
+             extracts this key from the verbatim body. An extend-stage
+             constructed by the compiler carries no pipeline gates.
 
     Does not carry depends_on — the compiler generates it from list
     position when building `FlowStage`.
@@ -801,9 +803,11 @@ Annotations: |
 
     Requirements:
     - Use @dataclass(kw_only=True) (per `convention`)
-    - The body field excludes name, title, and assistants (those are
-      separate fields); the assistants key is extracted from the source
-      body at parse time
+    - The body field excludes name, title, assistants, and gates (those
+      are separate fields); the assistants and gates keys are extracted
+      from the source body at parse time
+    - The gates field preserves authored order; an empty gate list equals
+      absence (None)
 
     Constraints:
     - Do not validate the contents of body — pass it through verbatim
@@ -816,13 +820,16 @@ Annotations: |
       Display label.
     "body -> dict[str, Any]": |
       Verbatim extra fields of the step (excluding name, title, and the
-      extracted assistants key).
+      extracted assistants and gates keys).
     "assistants -> dict[str, PipelineAssistant] | None": |
       The step's pipeline assistant declarations keyed by assistant
       name, in authored order. None when the source body carries no
       assistants key or an empty map (an empty map equals absence).
+    "gates -> list[PipelineGateStep] | None": |
+      Ordered pipeline completion checks; None when absent or authored
+      empty.
 
-"StageStep(name: str, title: str, depends_on: list[str] | None, body: dict[str, Any], assistants: dict[str, PipelineAssistant] | None = None)":
+"StageStep(name: str, title: str, depends_on: list[str] | None, body: dict[str, Any], assistants: dict[str, PipelineAssistant] | None = None, gates: list[PipelineGateStep] | None = None)":
   location: stage_step.py
   annotations: |
     One entry of a stages-DSL body — a value in the body map, keyed by step id.
@@ -832,11 +839,18 @@ Annotations: |
     `depends_on`: list of predecessor step ids, or None when the field
                   is absent from the source value
     `body`: verbatim copy of every other field in the value (excluding
-            title, depends_on, and the extracted assistants key)
+            title, depends_on, and the extracted assistants and gates
+            keys)
     `assistants`: the step's pipeline assistant declarations — a map of
                   PipelineAssistant keyed by assistant name, in authored
                   order, or None when the source body carries no
                   assistants key or an empty map
+    `gates`: the stage's ordered pipeline completion checks, or None when
+             the source omits gates or authors an empty list. The parser
+             extracts this key from the verbatim body. An extend-stage
+             constructed by the compiler receives gates=None — its own
+             checks remain available only through its same-named
+             effective workflow stage entry.
 
     Carries `depends_on` from the source; the compiler passes it through
     unchanged when building `FlowStage`.
@@ -848,10 +862,12 @@ Annotations: |
 
     Requirements:
     - Use @dataclass(kw_only=True) (per `convention`)
-    - The body field excludes title, depends_on, and assistants (those
-      are separate fields); name is the map key, also not part of the
-      body; the assistants key is extracted from the source body at
-      parse time
+    - The body field excludes title, depends_on, assistants, and gates
+      (those are separate fields); name is the map key, also not part of
+      the body; the assistants and gates keys are extracted from the
+      source body at parse time
+    - The gates field preserves authored order; an empty gate list equals
+      absence (None)
     - `depends_on` distinguishes None (absent) from an empty list
       (explicit empty)
 
@@ -869,11 +885,14 @@ Annotations: |
       Predecessor step ids, or None when absent.
     "body -> dict[str, Any]": |
       Verbatim extra fields of the step (excluding title, depends_on,
-      and the extracted assistants key).
+      and the extracted assistants and gates keys).
     "assistants -> dict[str, PipelineAssistant] | None": |
       The step's pipeline assistant declarations keyed by assistant
       name, in authored order. None when the source body carries no
       assistants key or an empty map (an empty map equals absence).
+    "gates -> list[PipelineGateStep] | None": |
+      Ordered pipeline completion checks; None when absent or authored
+      empty.
 
 "PhasesBody(steps: list[PhaseStep])":
   location: phases_body.py
@@ -958,7 +977,8 @@ Annotations: |
               least one effective attachment — uniform across every
               loop-expanded copy; a skipped stage carries none.
               verify (a `FlowVerify` gate) is present only when the stage
-              carries authored check steps — uniform across every
+              carries a nonempty effective check list (pipeline steps,
+              workflow steps, or both) — uniform across every
               loop-expanded copy; a skipped stage carries none.
               Insertion order of
               this dict IS the output order — the
@@ -1303,19 +1323,23 @@ Annotations: |
   location: flow_verify_step.py
   annotations: |
     Emitted verify step — one check of a stage's completion gate. Built by
-    `compile_flow` from one authored check step; consumed by
-    `serialize_flow`.
+    `compile_flow` from one authored check step of either authoring source
+    (a `PipelineGateStep` of the pipeline-file stage or a `WorkflowGateStep`
+    of the effective workflow stage); consumed by `serialize_flow`.
 
     `name`: the check's dashboard label — the authored name verbatim
     `run`: the shell command of a shell step (from the authored script — a
            list-form payload arrives already joined with newlines into one
            multi-line string), or None
-    `command`: the launch command of an AI step — the authored agent name
-               composed into the in-container wrapper path
+    `command`: the launch command of an AI step — for the claude agent the
+               bare alias claude, any other agent name composed into the
+               in-container wrapper path
                /home/goga/bin/<agent>-as-claude.sh, or None
     `timeout`: the step timeout — the authored value verbatim, or the
                materialized "1h" on a shell step without an authored
-               timeout; None on an AI step without an authored timeout
+               timeout (a pipeline script step always lands on this
+               default); None on an AI step without an authored timeout
+               (every pipeline prompt step lands here)
     `prompt`: the AI step's review instruction, carried verbatim, or None
 
     Requirements:
@@ -1336,30 +1360,46 @@ Annotations: |
     "run -> str | None": |
       The shell command of a shell step, or None.
     "command -> str | None": |
-      The AI step's launch command — the authored agent name composed
-      into the in-container wrapper path, or None.
+      The AI step's launch command — the bare claude alias for the claude
+      agent, otherwise the agent name composed into the in-container
+      wrapper path, or None.
     "timeout -> str | None": |
       The authored timeout verbatim, the materialized "1h" on a shell
-      step without one, or None on an AI step without one.
+      step without one (the pipeline script default), or None on an AI
+      step without one (the timeout-free pipeline prompt form).
     "prompt -> str | None": |
       The AI step's review instruction, carried verbatim, or None.
 
-"FlowVerify(steps: list[FlowVerifyStep], max_failures: int | None = None, review_patience: int | None = None, fresh_correction: bool | None = None)":
+"FlowVerify(steps: list[FlowVerifyStep], max_failures: int | None = None, review_patience: int | None = None, fresh_correction: bool | None = None, pipeline_step_count: int = 0, workflow_stage_name: str | None = None)":
   location: flow_verify.py
   annotations: |
     Emitted stage completion gate — the compiled form of a stage's
-    authored check steps and, when the workflow-level settings block
-    authored any key, the authored retry settings under the engine
-    vocabulary. Built by `compile_flow`; carried in the stage fields;
-    consumed by `serialize_flow`.
+    effective check steps (pipeline steps followed by workflow steps) and,
+    when the workflow-level settings block authored any key, the authored
+    retry settings under the engine vocabulary. Built by `compile_flow`;
+    carried in the stage fields; consumed by `serialize_flow`.
 
-    `steps`: the compiled check steps in authored order
+    `steps`: the compiled check steps — pipeline steps first, workflow
+             steps second, each source in authored order
     `max_failures`: the authored iteration bound (from max_iterations),
                     or None when not authored
     `review_patience`: the authored stalemate tolerance (from patience),
                        or None when not authored
     `fresh_correction`: the authored correction-session mode, or None
                         when not authored
+    `pipeline_step_count`: number of leading steps authored in the
+                pipeline — the boundary between the pipeline prefix and
+                the workflow suffix of `steps`
+    `workflow_stage_name`: base identifier of the declaring workflow
+                stage whenever the compiled gate contains workflow steps,
+                as resolved before loop suffixes
+
+    A named gate's workflow suffix must match the named stage's workflow
+    checks in length and order: the corresponding workflow check at
+    authored index i occupies compiled index pipeline_step_count + i. A
+    pipeline-only gate has `pipeline_step_count` equal to the complete
+    step count and has no workflow source name. The source boundary is in-memory metadata — it does not
+    determine the settings, the key order, or the list/container form.
 
     An instance carrying no authored setting IS the list emission form —
     the serialization writes the steps alone; any authored setting
@@ -1371,22 +1411,37 @@ Annotations: |
     - `steps` is required (no default); every setting defaults to None —
       an authored zero is a value, not an omission
     - Field order is fixed: steps, max_failures, review_patience,
-      fresh_correction — the emission order of the block keys
+      fresh_correction, pipeline_step_count, workflow_stage_name — the
+      emission order of the block keys; the last two are in-memory
+      source-boundary metadata and are never serialized
+    - When compiled steps include workflow checks, record their source
+      stage name and match its workflow checks in length and order
 
     Constraints:
     - Do not decide here whether the gate is emitted — `compile_flow`
-      decides on the authored check steps
+      decides on the effective check steps
     - Do not interpret the settings or the steps — execution semantics
       belong to the engine (per `afm`)
+    - Do not let the source boundary influence serialization — it is
+      in-memory metadata only; preserve it when rebuilding a gate after
+      environment delivery
   properties:
     "steps -> list[FlowVerifyStep]": |
-      The compiled check steps in authored order.
+      The compiled check steps — pipeline steps followed by workflow
+      steps, each source in authored order.
     "max_failures -> int | None": |
       The authored iteration bound, or None when not authored.
     "review_patience -> int | None": |
       The authored stalemate tolerance, or None when not authored.
     "fresh_correction -> bool | None": |
       The authored correction-session mode, or None when not authored.
+    "pipeline_step_count -> int": |
+      Number of leading steps authored in the pipeline. Zero indicates
+      there is no pipeline prefix and remains the direct-construction default.
+    "workflow_stage_name -> str | None": |
+      Base identifier of the declaring workflow stage whenever the compiled
+      gate contains workflow steps. None for pipeline-only gates and for
+      directly constructed gates that omit provenance.
 
 "FlowDocument(prompt: str | None = None, root_dir: str | None = None, name: str, description: str, repeat: FlowRepeat | None = None, memory: FlowMemory | None = None, collaboration: FlowCollaboration | None = None, team: list[FlowTeamMember] | None = None, stages: list[FlowStage])":
   location: flow_document.py
@@ -1483,7 +1538,9 @@ Annotations: |
   location: parse_dsl.py
   annotations: |
     Structurally parse a pipeline-file into a header, a body format, and a
-    typed body. No content validation of step fields; no depends_on rule
+    typed body. General stage fields remain open-ended — no content
+    validation of them; the typed `assistants` and `gates` authoring
+    surfaces have explicit structural grammars. No depends_on rule
     application.
 
     `text`: full pipeline-file text (must contain a three-dash separator line)
@@ -1568,7 +1625,37 @@ Annotations: |
         the assistant. Build one PipelineAssistant per entry; the map is
         extracted into the step's typed assistants field and excluded
         from the verbatim body
+    4b. For each original stage in either body format, extract gates. An
+        omitted key or an empty list becomes None. A present value that
+        is not a list, including null, is a structural error at stage
+        <name>.gates. Every item must be a mapping with only name,
+        script, and prompt. Reject forbidden or unknown keys at stage
+        <name>.gates[<i>], where i is the zero-based authored index.
+        Require a non-empty string name and require exactly one key from
+        script and prompt. Validate the selected key's value separately,
+        rejecting null. Script is a non-empty string or a non-empty list
+        of non-empty strings; join the list with newlines. Prompt is a
+        non-empty string. Check non-emptiness without stripping the
+        carried payload. Build ordered `PipelineGateStep` values and
+        exclude gates from the verbatim body
     5. Return (header, format, body)
+
+    The gate errors use the existing `StructuralError` channel. Report
+    list errors at stage <name>.gates and item errors at
+    stage <name>.gates[<i>]. Distinguish these conditions:
+    - non-list gates
+    - non-mapping step
+    - unknown or forbidden key, listing valid keys name, script, prompt
+    - missing, non-string, empty, or whitespace-only name
+    - both or neither of script/prompt
+    - non-string, empty, or whitespace-only scalar script
+    - empty script list or a list containing a non-string, empty, or
+      whitespace-only item
+    - non-string, empty, or whitespace-only prompt
+    Do not coerce scalar values. Join an authored script list with the \n
+    character and carry the resulting multi-line string in the script
+    field of `PipelineGateStep`. Validate content using a non-mutating
+    emptiness check; preserve accepted payloads verbatim.
 
     Apply `convention` for code style and exception message formatting.
 
@@ -1615,10 +1702,15 @@ Annotations: |
     - The repeatable key (when present) must be strictly bool; absent
       equals False; the flag is carried into `PipelineHeader` and never
       enters the compiled flow-file directly
+    - The stage-body gates grammar: both body formats use identical
+      grammar; authored order is preserved in the extracted list;
+      gates: [] becomes None; the extracted gates key never remains in
+      `body`
 
     Constraints:
     - Do not apply depends_on rules — that is `compile_flow`'s job
-    - Do not validate the contents of step fields
+    - Keep open-ended step body fields verbatim and unvalidated. Apply
+      the explicit structural and extraction checks in steps 4, 4a, and 4b
     - Do not resolve or validate depends_on references — afm's job
     - Do not handle a pipeline-file without a three-dash separator
       (already-afm format) — it is an error by design
@@ -1626,6 +1718,14 @@ Annotations: |
       the roles values through verbatim; the consumer (the run_pipeline
       routine in goga/pipeline)
       decides how to materialize them
+    - There is no top-level pipeline gates block — gates are authored per
+      stage only, in either body format
+    - The boolean assistants.<assistant>.gate key is unrelated to the gates
+      authoring surface and unchanged
+    - Preserve a raw verify key in the verbatim step body for the compiler
+      to reject as output-only
+    - No other open-ended stage field acquires new validation — the gates
+      grammar is scoped to the gates key alone
 
 "StructuralError(message: str)":
   location: parse_dsl.py
@@ -1795,7 +1895,7 @@ Annotations: |
     - Do not interpret the gate — the runtime behavior belongs to afm (per
       `afm`)
 
-"compile_flow(pipeline_path: Path, flow_path: Path, workflow: WorkflowDocument | None = None, root_dir: str | None = None, project_name: str | None = None) -> documents: tuple[PipelineDocument, FlowDocument]":
+"compile_flow(pipeline_path: Path, flow_path: Path, workflow: WorkflowDocument | None = None, root_dir: str | None = None, project_name: str | None = None, global_agent: str | None = None) -> documents: tuple[PipelineDocument, FlowDocument]":
   location: compile_flow.py
   annotations: |
     Entry point of the cell: compile a pipeline-file (goga DSL) into an afm
@@ -1841,6 +1941,12 @@ Annotations: |
                 goga/pipeline), which resolves it in-container via
                 resolve_project_name; the compiler performs no environment /
                 subprocess reads to derive it.
+    `global_agent`: optional effective global agent resolved by the caller —
+                the workflow global agent, otherwise the configured pipeline
+                agent. The compiler consumes this value only for pipeline
+                prompt checks. None selects the AFM default agent when no
+                stage agent applies. The compiler performs no configuration
+                reads and does not resolve this tier again.
     `documents`: a tuple of `PipelineDocument` and `FlowDocument` — the
                  parsed input representation (carrying header roles when
                  present; the ORIGINAL parsed body, NOT the
@@ -1856,7 +1962,9 @@ Annotations: |
     2. Call `parse_dsl` to obtain (header, format, body)
     3. If the body has zero steps — raise a structural error "empty body"
     4. When `workflow` is not None — reconstruct the body per the `workflow`
-       instructions (BEFORE building FlowStages):
+       instructions (BEFORE building FlowStages). The reconstruction spans
+       steps 4.0–4.10; step 4.11 runs outside this conditional — with or
+       without workflow reconstruction:
        4.0. Repeat correspondence check (when `workflow` is not None): when
             the workflow document carries a repeat block and the parsed
             header's repeatable flag is False — raise a structural error
@@ -2069,6 +2177,8 @@ Annotations: |
               each subsequent copy gets an internal depends_on pointing to
               the previous copy (chain). Record the base-name mapped to
               the list [NAME-1, ..., NAME-N]
+          - Preserve the typed `gates` list when constructing loop copies
+            in both formats — the first copy retains the source list
           - For PHASES format (position-derived depends_on): each expanded
             copy becomes its own PhaseStep in the list; the position in the
             new list determines depends_on automatically during step 5
@@ -2189,23 +2299,32 @@ Annotations: |
              only catalog and pipeline declarations become team members);
              the warning replaces a silent drop and never adds an
              output-side key
-       4.11. Gates cross-reference checks (over the working body after skip
-           removal and loop expansion):
-           - authoring-key prohibitions (the same pass as the existing
-             authoring-key checks, pipeline-file stage OR embedded
-             extend-stage body): a `gates` key in a stage body raises a
-             structural error "gates key is forbidden in stage body; use
-             gates in workflow.stages"; a raw verify key in a stage body
-             raises a structural error "verify key is forbidden in stage
-             body; use gates in workflow.stages"
-           - for each stage of the working body whose effective gates list
-             is not None: a stage whose translated body carries script
-             raises a strict error naming the stage; a stage whose
-             translated agents value is exactly ["planning"] raises a
-             strict error naming the stage
-           - the checks run once per stage name on the original —
-             loop-expanded copies inherit the gate without revalidation;
-             the gates of a removed stage never reach the checks
+       4.11. Check gates after skip removal, loop expansion, and assistant
+           checks, with or without workflow reconstruction:
+           - Consume the working steps, the effective stage overrides, and
+             the base-stage-to-final-id mapping from reconstruction. Without
+             a workflow, use the parsed steps, empty overrides, and one
+             final id per original id.
+           - Retain the existing stage-body guard for raw unextracted gates
+             and raw verify, including those in a programmatic extend-stage
+             body.
+           - When any surviving stage has pipeline or workflow checks,
+             require unique final stage ids across the expanded sequence.
+             Repeated phase names, conflicting extend-stages and loop
+             copies sharing an id with another stage raise `StructuralError`
+             naming the id and its source before writing the flow. Gate-free
+             flows keep their existing behavior. Check labels may repeat.
+           - For each surviving base stage, read the typed pipeline list
+             from its first produced step and the workflow list from its
+             effective override. Extend-stages have an empty pipeline list.
+             Concatenate pipeline checks in authored order followed by
+             workflow checks in authored order.
+           - Validate the script-stage and planning-only exclusions against
+             the first produced step's effective body when its list is
+             nonempty. Report a strict structural error naming the base
+             stage. Check each group once, including extend-stages with
+             their own workflow gates, and assign the result to every final
+             id in that group.
     5. Build FlowStages from the (possibly reconstructed) body:
        - PHASES: for each `PhaseStep`, build a `FlowStage` with depends_on
          derived from list position (first step has none; each subsequent
@@ -2359,25 +2478,70 @@ Annotations: |
          authoring-key prohibitions — a defensive re-check: the workflow
          parser rejects it at parse time, a programmatic contribution
          reaches this cell unparsed)
-       - Stage gates assembly: when a stage's effective gates list is not
-         None — build a `FlowVerify`:
-         * one `FlowVerifyStep` per authored `WorkflowGateStep` of the
-           stage's effective gates list, in authored order: script →
-           run with the timeout materialized to "1h" when not authored;
-           agent → command composed as
-           /home/goga/bin/<agent>-as-claude.sh (composed directly — no
-           host-side resolution, no agent-name existence check); name,
-           prompt, and an authored timeout carried verbatim; an AI
-           step materializes no timeout default
-         * the settings: when the `WorkflowGates` block of the workflow
-           document authored any key, carry the authored keys only,
-           translated (patience → review_patience, max_iterations →
-           max_failures, fresh_correction unchanged); with no settings
-           block authored, every setting stays None (the list form)
-         * assemble into the `FlowStage` fields canonical slot after
-           `assistants`; uniform across every loop-expanded copy;
-           output-side only — the source bodies and `PipelineDocument`
-           stay untouched
+       - Stage gates assembly: when the combined effective check list is
+         nonempty, build one `FlowVerify`:
+         * Emit every `PipelineGateStep` first. Script becomes run with
+           timeout "1h". Prompt becomes an AI step with the authored prompt
+           and no timeout; resolve its agent from the effective stage agent
+           (including an applicable extend-entry agent), then
+           `global_agent`, then the AFM default claude. Compose claude as
+           the bare alias and every other name as the existing in-container
+           wrapper path.
+         * Emit every `WorkflowGateStep` second, in authored order, through
+           the existing conversion rules. Explicit workflow agent remains
+           mandatory; `global_agent` never backs a workflow AI step.
+         * Defensively reject malformed programmatic steps before
+           composition: pipeline steps must carry exactly one nonempty
+           script/prompt; workflow steps retain their existing script/agent
+           and prompt-binding guards.
+         * Carry authored `WorkflowGates` settings on every nonempty
+           combined list, including pipeline-only gates. With no authored
+           settings every setting stays None and serialization remains the
+           list form.
+         * Record the pipeline prefix length and the base workflow stage
+           name on the in-memory `FlowVerify` whenever the workflow suffix
+           is nonempty. Record the prefix length with a None source name
+           when the gate contains only pipeline steps. Carry these values
+           with the gate on every loop copy so gate environment delivery
+           can address exactly the workflow steps. The serializer emits
+           only engine fields.
+         * Preserve duplicate names and both source orders. Apply the
+           equivalent gate to every loop copy; omit it on skipped stages.
+           Keep compiled values in `FlowDocument` and preserve the original
+           parsed `PipelineDocument`.
+
+         The effective ordered checks are exactly the ordered concatenation
+         of the original step's gates (or no steps when the field is None)
+         followed by the effective workflow stage's gates (or no steps when
+         that field is None). This is concatenation, not a name-keyed merge.
+         Repeated names within or across sources remain independent entries.
+
+         For each pipeline gate: a script step creates a `FlowVerifyStep`
+         with the authored name and script in run, and timeout "1h"; a
+         prompt step creates a `FlowVerifyStep` with the authored name and
+         prompt, the resolved agent command in command, and timeout None.
+         Agent resolution is effective stage agent, then `global_agent`,
+         then claude; the existing command composition rule is used — bare
+         claude for that agent, /home/goga/bin/<agent>-as-claude.sh
+         otherwise. No pipeline gate carries env, an authored timeout, or
+         retry settings.
+
+         For each workflow gate, preserve the existing conversion and
+         defensive checks without fallback. An authored workflow timeout
+         still wins; a workflow shell step without one still receives "1h";
+         workflow AI steps still receive no timeout default; workflow env
+         remains absent from serialized verify steps.
+
+         Apply `WorkflowGates` whenever the combined list is nonempty:
+         patience → review_patience, max_iterations → max_failures, and
+         fresh_correction unchanged. Authored zero remains a value. With no
+         authored settings, all `FlowVerify` settings remain None. A
+         settings block without any effective steps remains inert.
+
+         Assemble the combined gate into the `FlowStage` fields canonical
+         slot after `assistants`; uniform across every loop-expanded copy;
+         output-side only — the source bodies and `PipelineDocument` stay
+         untouched
        - In both branches, assemble the fields of each `FlowStage` in the
          EXTENDED canonical key order (interactive, auto_approve, auto_run,
          command, prompt, description, buttons, agents, supervisor,
@@ -2747,30 +2911,37 @@ Annotations: |
       after description and before memory
     - A non-repeatable pipeline compiles byte-identically — no repeat key
       anywhere
-    - Gates on a stage compiling to a script stage and on a planning-only
-      stage are strict pre-run errors naming the stage; the checks run over
-      the working body after skip removal, once on the original
-    - An authoring `gates` key and a raw verify key in a stage body
-      (pipeline-file stage or embedded extend-stage body) are strict compile
-      errors — verify is a compiled-only key; the accidental raw
-      passthrough is closed
+    - Typed pipeline gates are legal only on original parsed pipeline steps
+    - A raw unextracted body `gates` key is still rejected defensively, and
+      an extend body cannot author gates
+    - Raw pipeline verify remains forbidden and compiled-only
+    - Script-only and planning-only checks use the combined effective list
+      after skip removal — gates on a stage whose effective body carries
+      script, or whose translated agents value is exactly ["planning"], are
+      strict pre-run errors naming the base stage
+    - An extend-stage never inherits another stage's pipeline gates
+      (extend-created steps carry gates=None)
+    - `PipelineDocument` remains the original parsed representation and
+      contains typed source gates, never compiled verify
     - A shell step without an authored timeout materializes "1h"; an AI step
       materializes no timeout default — a goga-side product default, not an
       engine contract
-    - The settings ride only on gated stages and only when the top-level
-      block authored any key — authored keys only, no materialized settings;
-      the settings block without per-stage steps is inert (no verify key
-      anywhere, no error)
-    - Every loop-expanded copy carries the same gate; the gates of a skipped
-      stage drop silently
+    - The settings ride on every stage with a nonempty effective check list
+      (pipeline-only and combined gates included) and only when the
+      top-level block authored any key — authored keys only, no
+      materialized settings; with no authored settings the existing list
+      form stands; the settings block without any effective steps is inert
+      (no verify key anywhere, no error)
+    - Every loop-expanded copy receives the combined list; a skipped stage
+      emits no gate and produces no gate compatibility error
     - The effective-override merge (step 4.5) passes the stages-block gates
       explicitly — gates is a stages-block-only field (an extend-entry carries
       none, and the extend-seeded virtual override carries None); a merge that
       omitted it would silently drop the gate of a stage carrying BOTH an
       extend-entry and a stages-block entry
-    - A gate-free workflow compiles byte-identically — no verify key
-      anywhere, no other key affected; the pipeline-file and
-      `PipelineDocument` stay untouched
+    - Gate-free pipelines and workflow-only gates with unique final stage
+      ids compile byte-identically — no verify key appears where none applies, no other
+      key affected; the pipeline-file and `PipelineDocument` stay untouched
     - An AI step's command composition mirrors the per-stage agent override
       composition — direct, no host-side resolution, no agent-name existence
       checks
@@ -2785,8 +2956,9 @@ Annotations: |
     - Do not create `flow_path` parent — caller's responsibility
     - Do not validate depends_on references (dangling, cycles,
       duplicates) — afm's job
-    - Do not validate step content beyond structural presence of
-      name/title (already enforced by `parse_dsl`)
+    - Keep every non-gate stage field open-ended; add no content validation
+      beyond the existing stage checks and the gate-specific defensive
+      checks
     - Do not bypass exceptions from `parse_dsl`, `serialize_flow`, or
       the file read/write calls
     - Do not mutate the (header, format, body) tuple returned by `parse_dsl`
@@ -2930,9 +3102,10 @@ Annotations: |
       engine behavior
     - Do not write any engine configuration for gates — the flow-file is the
       single delivery channel
-    - Do not re-validate the gates authoring vocabulary — the workflow
-      parser rejected non-conforming authoring before compilation (per
-      `gates`)
+    - Do not duplicate full authored grammar validation in `compile_flow`:
+      `parse_dsl` and the workflow parser own their authoring grammars; the
+      compiler performs only the defensive model checks needed before
+      emission
     - Do not leak the verify gate into `PipelineDocument` — output-side only
 
 "translate_role(role: str) -> name: str":

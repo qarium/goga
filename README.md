@@ -118,7 +118,7 @@ goga pipeline review         # scoped review of code, contracts, docs, then lint
 goga pipeline sync           # sync specifications & tests with the code after changes
 ```
 
-Each pipeline is a flat YAML file describing the stages; layer project-specific behavior on top via an optional [workflow](https://qarium.github.io/goga/features/pipelines/workflows/) file (per-stage agent, per-stage environment, additional skills, prompt context, loop expansion, auto-approval, manual stage launch, stage skipping, note buttons, new stages, project-memory participation, helper-agent collaboration, run cycles, stage quality gates) plus profile-driven rendering (see [Profiles](#profiles--one-workflow-file-several-contributors) below).
+Each pipeline is a flat YAML file describing the stages and their optional completion checks. A workflow can add per-stage agents, environment, skills, prompt context, loop expansion, auto-approval, manual stage launch, skipping, note buttons, new stages, project memory, helper-agent collaboration, run cycles, and additional checks with retry settings. Profile-driven rendering adapts the workflow per contributor. [Pipeline files](https://qarium.github.io/goga/features/pipelines/pipeline-file/) · [Workflows](https://qarium.github.io/goga/features/pipelines/workflows/) · [Profiles](#profiles--one-workflow-file-several-contributors)
 
 **4. Drive the cycle by hand (optional)** — if you want explicit control over each step instead of running a full pipeline, formulate the task and step through each command manually:
 
@@ -209,6 +209,19 @@ goga pipeline development --info -s prototype-architecture    # the card with a 
 ```
 
 A running pipeline executes inside a Docker container, where its flows, run-state, and logs are written to a persistent host directory and survive across runs of the same pipeline on the same project and branch — so an interrupted run can be resumed.
+
+Add `gates` to a pipeline stage to require shell or AI checks before the stage completes. The pipeline's checks run first, followed by any checks supplied by a workflow. [Stage completion gates](https://qarium.github.io/goga/features/pipelines/pipeline-file/#stage-completion-gates)
+
+```yaml
+implementation:
+  title: Implement the change
+  prompt: Implement the planned changes.
+  gates:
+    - name: Unit tests
+      script: pytest -q
+    - name: Review
+      prompt: Review the diff for correctness.
+```
 
 ### Workflows — configure and extend a pipeline
 
@@ -361,7 +374,7 @@ repeat:
   max_cycles: 3
 ```
 
-**`gates` — attach stage-completion quality gates.** A per-stage check-step list (`name` + `script` xor `agent`, optional `timeout`/`prompt`) plus a top-level settings block (`patience`/`max_iterations`/`fresh_correction`), compiled one-directionally into the engine's stage `verify` field (`script` → `run`, `agent` → `command`, `patience` → `review_patience`, `max_iterations` → `max_failures`); a shell step defaults its timeout to `1h`. goga never runs the checks — the engine executes the gate and owns every retry semantic. Requires afm 2.0+ (the shipped image carries it):
+**`gates` — add checks and tune retries.** A workflow can append per-stage checks and set `patience`, `max_iterations`, or `fresh_correction` for every gated stage. Each workflow check requires `name` and either `script` or `agent`. Shell checks default to a one-hour timeout. The shipped AFM engine executes the combined gate and manages retries. [Workflow quality gates](https://qarium.github.io/goga/features/pipelines/workflows/#quality-gates-gates)
 
 ```yaml
 gates:
@@ -369,8 +382,8 @@ gates:
 stages:
   implementation:
     gates:
-      - name: Unit tests
-        script: pytest -q
+      - name: Lint
+        script: ruff check .
 ```
 
 Additionally: `skip: true` removes a stage with transparent reconnection of dependents, and `extend:` adds brand-new stages with `before`/`after` positioning (a new stage's own launch mode is authored in its body via `trigger: manual`). Names under `stages:` must name stages of the target pipeline — `specify` exists only in `refinement`, `prototype-architecture` only in `development`; brand-new stages come via `extend:`. The full model is in the [Workflows](https://qarium.github.io/goga/features/pipelines/workflows/) documentation. Workflow memory requires afm 0.5.60+ (the shipped image carries it).

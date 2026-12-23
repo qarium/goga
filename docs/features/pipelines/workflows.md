@@ -16,8 +16,8 @@ catalog, the `delegation` block, and the per-stage `assistants` instruction
 (see [Collaboration (`assistants`, `delegation`)](#collaboration-assistants-delegation)),
 tune **repeating run cycles** via the top-level `repeat` block
 (see [Run cycles (`repeat`)](#run-cycles-repeat)),
-declare **stage-completion quality gates** via the top-level `gates` block
-and the per-stage `gates` check-step list
+extend **stage-completion quality gates** via the per-stage `gates` check-step
+list and tune retries via the top-level `gates` block
 (see [Quality gates (`gates`)](#quality-gates-gates)),
 and adapt the whole file per contributor through **profile-driven rendering**
 (see [Profiles](#profiles)) plus a `build:` block that configures nested
@@ -187,7 +187,7 @@ fields:
 | `reflect` | map | — | Memory-reflection instruction (reflect method): `{file: <path>, mode: r\|w\|rw}` naming which memory file the stage reflects into. `file` is required and must be a relative, non-escaping path shape; `mode` defaults to `rw`. Allowed ONLY in `stages` — it is a structural error under `extend`. See [Project memory (`memory`, `reflect`)](#project-memory-memory-reflect). |
 | `memory` | bool | — | Memory-participation instruction (alignment method): `true` marks the stage as participating in project memory. An explicit `false` equals absence. Allowed ONLY in `stages` — it is a structural error under `extend`. See [Project memory (`memory`, `reflect`)](#project-memory-memory-reflect). |
 | `assistants` | map | — | Stage assistant entries keyed by assistant name — each entry a reference (`gate`/`when`), a full inline declaration, an extension of a pipeline-declared name (may omit `when`), or a `{skip: true}` veto; an empty map equals absence. Allowed ONLY in `stages` — it is a structural error under `extend`. See [Collaboration (`assistants`, `delegation`)](#collaboration-assistants-delegation). |
-| `gates` | list | — | Quality-gate check steps the stage must pass before it counts as done — a list of `{name, script xor agent, timeout?, prompt?, env?}` mappings; an empty list equals absence. Allowed ONLY in `stages` — it is a structural error under `extend` and in any stage body. See [Quality gates (`gates`)](#quality-gates-gates). |
+| `gates` | list | — | Additional quality-gate checks for a stage. Entries use `{name, script xor agent, timeout?, prompt?, env?}`. An empty list adds no checks. Use this workflow field under `stages`, including for stages created by `extend`. [Quality gates (`gates`)](#quality-gates-gates) |
 
 Rules:
 
@@ -847,13 +847,12 @@ Rules:
 
 ## Quality gates (`gates`)
 
-A workflow can attach **quality gates** to its stages: a per-stage list of
-**check steps** the stage must pass before it counts as done, plus an
-optional top-level settings block tuning the correction retries. Gates
-compile one-directionally into the engine's stage-completion gate — the
-`verify` field of the flow-file (afm 2.0+; the shipped image carries it).
-goga never runs the checks: the engine executes the compiled gate and owns
-every retry semantic.
+A workflow can add completion checks to a stage and tune correction retries
+with an optional top-level settings block. The compiler emits one `verify`
+field per gated stage. It places the pipeline checks first and the workflow
+checks second, preserving authored order and repeated labels. The engine
+executes the compiled gate and manages retries.
+[Pipeline stage completion gates](pipeline-file.md#stage-completion-gates)
 
 ```yaml
 gates:                          # optional workflow-level settings block
@@ -914,8 +913,9 @@ A shell step without an authored `timeout` carries the materialized default
 `1h`; an AI step materializes no timeout default. The `1h` is a goga-side
 product default, not an engine contract.
 
-A multi-command check authors as the script's lines — a list, joined with
-newlines into one multi-line script at parse time:
+Write a multi-command check as a list of script lines. The parser joins the
+lines into one shell script, and AFM uses its exit status. Here, `set -e` makes
+the check stop if either command fails.
 
 ```yaml
 stages:
@@ -923,6 +923,7 @@ stages:
     gates:
       - name: checks
         script:
+          - set -e
           - pytest ./
           - ruff check .
 ```
@@ -940,27 +941,19 @@ Rules:
   workflow.stages.<NAME>.gates[<i>]`.
 - **Empty equals absence.** An empty settings block (`gates: {}`) and an
   empty step list (`gates: []`) are treated as absent keys.
-- **The settings block alone is inert.** A workflow consisting of the
-  `gates:` block alone is valid — but the settings travel only with stages
-  that declare check steps: without a gated stage nothing is emitted, no
-  error is raised.
-- **The settings ride on every gated stage when authored.** When the
-  settings block authored at least one key, every gated stage's `verify`
-  carries the steps plus the authored settings (the container form); with
-  no settings block authored, a gated stage carries the steps alone (the
-  list form).
+- **Settings apply to every gated stage.** A workflow can supply only the
+  settings block, including for a stage whose checks all come from the
+  pipeline. A nonempty settings block produces a `verify` mapping containing
+  the steps and authored settings. Otherwise a gated stage emits a list of
+  steps. A stage without checks emits no `verify` field.
 - **Gates attach to execution stages only.** A gate on a stage whose body
   carries `script` raises `gates are forbidden on a script stage in
-  workflow.stages.<NAME>`; a gate on a planning-only stage raises `gates
-  are forbidden on a planning-only stage in workflow.stages.<NAME>` — the
-  engine rejects both.
-- **Gates are authored ONLY in the `stages` block.** A `gates` key in an
-  `extend`-entry is a structural error (`gates is forbidden in
-  workflow.extend.<NAME>`) — the checks of a new stage are authored in the
-  `stages` block under its name, like any other stage. Authoring `gates`
-  or a raw `verify` key in any stage body (a pipeline-file stage or an
-  `extend` body) is likewise a structural error — `verify` is a
-  compiled-only key.
+  <NAME>`. A gate on a planning-only stage raises `gates are forbidden on
+  a planning-only stage in <NAME>`.
+- **Workflow check lists belong under `stages`.** For a stage created by
+  `extend`, declare checks in `stages.<NAME>.gates`. A `gates` key inside an
+  `extend` entry raises `gates is forbidden in workflow.extend.<NAME>`.
+  The compiler reserves `verify` for output.
 - **Structural validation at parse time.** A non-mapping settings value
   raises `non-mapping gates block in workflow`; an unknown settings key
   raises `unknown key in workflow.gates: <KEY>; valid keys: patience,
@@ -968,9 +961,8 @@ Rules:
   `non-int value in workflow.gates.<KEY>` / `<KEY> must be >= 0 in
   workflow.gates`; a non-list stage value raises `non-list gates in
   workflow.stages.<NAME>`. A boolean is not an integer for these checks.
-- **Every `loop`-expanded copy carries the same gate; a skipped stage
-  attaches nothing** — skip removal runs first, so the gates of a skipped
-  stage drop silently.
+- **Loops and skips apply to the combined gate.** Each `loop`-expanded copy
+  receives both sources' checks. Skipping the stage removes all its checks.
 - **Engine-owned semantics.** Step sequencing (in order, fail-fast),
   full-list re-runs after a correction, the correction budget and
   stalemate rules, verdict parsing, and human waiver all belong to the
@@ -1007,9 +999,9 @@ the same mechanism as the per-stage `env` instruction (see the
 after compilation, one generated sh closure wrapper per env-declaring step
 exports the values verbatim and carries the payload (the authored script
 lines on a shell step, or the exec of the agent wrapper on an AI step), and
-the step's `run`/`command` line in the written flow-file is patched to
-point at the wrapper. Every other byte of the flow-file stays untouched; a
-workflow whose gates declare no step env compiles byte-identically.
+the workflow step's `run`/`command` line in the written flow-file is patched
+to point at the wrapper. Only workflow steps that declare `env` receive
+wrappers.
 
 One engine rule shapes the AI-step form: afm withholds the author's Claude
 credentials — exactly `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` — from
@@ -1020,12 +1012,11 @@ its own auth). goga honors it both ways:
 - an env-free `agent: claude` step compiles to the bare `command: claude`,
   so the engine passes the credentials natively;
 - an env-carrying `agent: claude` step gets its closure with the pair
-  re-injected: the values present in the goga process environment are
-  captured at wrapper-generation time and exported beneath the authored
-  env (a key the authored env also sets is not re-injected — the authored
-  value wins; a key absent from the environment contributes no line). The
-  pair lives only in the owner-only closure file (`/tmp/goga-gate-env`,
-  per-launch, container-local) and never in logs.
+  re-injected. The closure uses the effective AFM launch values, including
+  overrides from `pipeline.env`, workflow `env`, and `-e`. An authored step
+  value takes precedence for the same key. The pair lives only in the
+  owner-only closure file (`/tmp/goga-gate-env`, per-launch, container-local)
+  and never in logs.
 
 Other agents (`codex`, `cursor`, `opencode`, `qwen`, custom) are unaffected:
 their wrappers are format converters their CLI needs, and their own auth

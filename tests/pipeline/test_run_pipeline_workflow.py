@@ -377,3 +377,109 @@ class TestRunPipelineWorkflowResolution:
         }
         # No workflow resolved → no delegation block → no task budget.
         assert "limits" not in config["collaboration"]
+
+
+class TestRunPipelineGlobalAgentResolution:
+    """Steps 13-15 — the effective global agent resolves BEFORE the compile.
+
+    One resolution at step 13 (the overlay workflow's ``agent``, else the
+    effective configuration's ``pipeline.agent``) feeds four consumption
+    points: the compile feed (pipeline prompt gates), the per-stage wrapper
+    exec fallback, the afm configuration write's client command, and its
+    assistant fallback — no second resolution anywhere.
+    """
+
+    @pytest.mark.parametrize(
+        "tier",
+        [
+            pytest.param(
+                (
+                    "language: python\npipeline:\n  agent: coder\n",
+                    "agent: reviewer\n",
+                    {"workflow": "custom"},
+                    "reviewer",
+                ),
+                id="workflow-agent-beats-config-agent",
+            ),
+            pytest.param(
+                (
+                    "language: python\npipeline:\n  agent: coder\n",
+                    "agent: reviewer\n",
+                    {"workflow": "custom", "no_workflow": True},
+                    "coder",
+                ),
+                id="workflow-disabled-config-agent-holds",
+            ),
+            pytest.param(
+                ("language: python\n", None, {}, None),
+                id="no-workflow-absent-pipeline-section",
+            ),
+        ],
+    )
+    def test_run_pipeline_resolves_global_agent_before_compile(
+        self,
+        tmp_path: Path,
+        isolated_cwd: Path,
+        afm_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        tier: tuple[str, str | None, dict[str, object], str | None],
+    ) -> None:
+        """The resolved effective agent reaches compile_flow and the delivery writers in order."""
+        config_text, workflow_text, run_kwargs, expected_agent = tier
+        _patch_defaults(monkeypatch, tmp_path / "defaults")
+
+        # The tier's authored configuration replaces the autouse minimal file;
+        # the absent-pipeline-section variant carries none at all.
+        (tmp_path / ".goga" / "config.yml").write_text(config_text)
+
+        if workflow_text is not None:
+            workflows_dir = tmp_path / ".goga" / "workflows"
+            workflows_dir.mkdir(parents=True)
+            (workflows_dir / "custom.yml").write_text(workflow_text)
+
+        project_dir = tmp_path / ".goga" / "pipelines"
+        write_pipeline(project_dir)
+
+        captured: dict[str, object] = {}
+        order: list[str] = []
+
+        def _capture_compile(*args: object, **kwargs: object) -> tuple[object, object]:
+            order.append("compile")
+            captured["global_agent"] = kwargs.get("global_agent")
+
+            return fake_documents()
+
+        def _capture_stage_wrappers(*args: object, **kwargs: object) -> list[object]:
+            order.append("stage_wrappers")
+            captured["stage_wrapper_agent"] = args[2]
+
+            return []
+
+        def _capture_gate_wrappers(*args: object, **kwargs: object) -> list[object]:
+            order.append("gate_wrappers")
+
+            return []
+
+        def _capture_write_config(*args: object, **kwargs: object) -> None:
+            order.append("write_config")
+            captured["config_writer_agent"] = args[0]
+
+        with (
+            mock.patch.object(_run_pipeline_module, "compile_flow", side_effect=_capture_compile),
+            mock.patch.object(_run_pipeline_module, "run_flow", return_value=0),
+            mock.patch.object(_run_pipeline_module, "apply_stage_env_wrappers", side_effect=_capture_stage_wrappers),
+            mock.patch.object(_run_pipeline_module, "_apply_gate_env_wrappers", side_effect=_capture_gate_wrappers),
+            mock.patch.object(_run_pipeline_module, "write_afm_config", side_effect=_capture_write_config),
+        ):
+            exit_code = run_pipeline("deploy", project_dir, tmp_path / "user", 50321, **run_kwargs)
+
+        assert exit_code == 0
+        # Step 14 compilation receives the step-13 resolution verbatim.
+        assert captured["global_agent"] == expected_agent
+        # The same value feeds the stage wrapper exec fallback and the afm
+        # configuration write — one resolution, no second resolution anywhere.
+        assert captured["stage_wrapper_agent"] == expected_agent
+        assert captured["config_writer_agent"] == expected_agent
+        # Resolution-before-compile ordering: the compile precedes both wrapper
+        # applications and the configuration write.
+        assert order == ["compile", "stage_wrappers", "gate_wrappers", "write_config"]

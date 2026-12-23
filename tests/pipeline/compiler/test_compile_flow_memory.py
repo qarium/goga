@@ -126,10 +126,14 @@ class TestCompileFlowMemoryContract:
     """Contract tests — the memory surface declared by the compiler CODEMANIFEST."""
 
     def test_compile_flow_signature_unchanged_no_memory_parameter(self) -> None:
-        """``compile_flow`` keeps its five parameters — memory travels inside ``WorkflowDocument``."""
+        """``compile_flow`` keeps its six parameters — memory travels inside ``WorkflowDocument``.
+
+        ``global_agent`` is the caller-resolved effective global agent; the
+        memory emission never reads it.
+        """
         parameters = list(inspect.signature(compile_flow).parameters)
 
-        assert parameters == ["pipeline_path", "flow_path", "workflow", "root_dir", "project_name"]
+        assert parameters == ["pipeline_path", "flow_path", "workflow", "root_dir", "project_name", "global_agent"]
 
     def test_memory_helpers_not_on_facade(self) -> None:
         """``_memory_emission`` & co. are module-internal, not facade names."""

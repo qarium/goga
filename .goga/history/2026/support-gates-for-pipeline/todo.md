@@ -1,0 +1,1 @@
+Support the ability to define gates in pipeline YAML files. Gates within workflows extend pipeline gates.

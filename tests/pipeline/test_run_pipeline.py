@@ -124,14 +124,17 @@ class TestRunPipelineLogic:
         # compile_flow receives the user-dir pipeline path (resolved), the flow
         # path, the resolved workflow (None — no workflow env, no basename
         # file at <cwd>/.goga/workflows/deploy.yml), the in-container
-        # project root as root_dir (resolved from Path.cwd()), and the resolved
-        # project_name (OUTPUT-only context derived from git at step 7).
+        # project root as root_dir (resolved from Path.cwd()), the resolved
+        # project_name (OUTPUT-only context derived from git at step 7), and
+        # the effective global agent (None — the autouse minimal config
+        # carries no agent and no workflow resolved).
         mock_compile.assert_called_once_with(
             (user_dir / "deploy.yml").resolve(),
             afm_dir / "flow.yml",
             workflow=None,
             root_dir=str(Path.cwd().resolve()),
             project_name="widget",
+            global_agent=None,
         )
         mock_run_flow.assert_called_once_with(
             afm_dir / "flow.yml", 50321, max_parallel=None, exit_on_fail=False, env={}
@@ -549,18 +552,21 @@ class TestRunPipelineGateEnvDelivery:
         agent_wrapper = Path(steps[1]["command"])
 
         assert script_wrapper.parent == tmp_path / "goga-gate-env"
-        assert script_wrapper.name == "build-0-tests"
-        assert agent_wrapper.name == "build-1-review"
+        assert script_wrapper.name == "build+0+tests"
+        assert agent_wrapper.name == "build+1+review"
         assert script_wrapper.read_text() == "#!/bin/sh\nexport FOO=bar\npytest -q\n"
         assert agent_wrapper.read_text() == (
             '#!/bin/sh\nexport MODEL=gpt\nexec /home/goga/bin/codex-as-claude.sh "$@"\n'
         )
 
+    @pytest.mark.parametrize("configured_credentials", [False, True], ids=["ambient", "launch-layer"])
     def test_run_pipeline_delivers_claude_gate_step_env_with_credentials(
         self,
         tmp_path: Path,
         isolated_cwd: Path,
         afm_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        configured_credentials: bool,
     ) -> None:
         """A claude gate step keeps its env delivery and authenticates — the two-step shape.
 
@@ -576,8 +582,22 @@ class TestRunPipelineGateEnvDelivery:
         afm_dir.mkdir(parents=True)
         workflows_dir = tmp_path / ".goga" / "workflows"
         workflows_dir.mkdir(parents=True)
+        workflow_env = ""
+        if configured_credentials:
+            (tmp_path / ".goga" / "config.yml").write_text(
+                "language: python\npipeline:\n  env:\n"
+                "    ANTHROPIC_API_KEY: fixture-config\n"
+                "    ANTHROPIC_BASE_URL: https://config.example\n",
+            )
+            workflow_env = "env:\n  ANTHROPIC_BASE_URL: https://proxy.example\n"
+            monkeypatch.setenv("GOGA_EXTRA_ENV", encode_extra_env(["ANTHROPIC_API_KEY=sk-test"]))
+            monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-ambient")
+            monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://ambient.example")
+        else:
+            monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+            monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://proxy.example")
         (workflows_dir / "deploy.yml").write_text(
-            "stages:\n"
+            workflow_env + "stages:\n"
             "  build:\n"
             "    gates:\n"
             "      - name: review\n"
@@ -596,16 +616,15 @@ class TestRunPipelineGateEnvDelivery:
             "name: Deploy\ndescription: Deploy pipeline\n---\n\n- name: build\n  title: Build\n  prompt: Build it\n",
         )
 
-        with (
-            mock.patch.object(_run_pipeline_module, "run_flow", return_value=0),
-            mock.patch.dict(
-                os.environ,
-                {"ANTHROPIC_API_KEY": "sk-test", "ANTHROPIC_BASE_URL": "https://proxy.example"},
-            ),
-        ):
+        with mock.patch.object(_run_pipeline_module, "run_flow", return_value=0) as mock_run_flow:
             exit_code = run_pipeline("deploy", project_dir, tmp_path / "user_pipelines", 50321)
 
         assert exit_code == 0
+        if configured_credentials:
+            assert mock_run_flow.call_args.kwargs["env"] == {
+                "ANTHROPIC_API_KEY": "sk-test",
+                "ANTHROPIC_BASE_URL": "https://proxy.example",
+            }
 
         loaded = yaml.safe_load((afm_dir / "flow.yml").read_text())
         steps = loaded["stages"][0]["verify"]
@@ -613,7 +632,7 @@ class TestRunPipelineGateEnvDelivery:
         assert steps[0]["command"] == "claude"
         review_wrapper = Path(steps[1]["command"])
         assert review_wrapper.parent == tmp_path / "goga-gate-env"
-        assert review_wrapper.name == "build-1-strict-review"
+        assert review_wrapper.name == "build+1+strict-review"
         assert review_wrapper.read_text() == (
             "#!/bin/sh\n"
             "export ANTHROPIC_API_KEY=sk-test\n"
@@ -769,12 +788,12 @@ class TestRunPipelineStageEnvDelivery:
         stage = next(entry for entry in loaded["stages"] if entry["id"] == "build")
 
         assert stage["command"] == str(stage_wrapper_base / "build")
-        assert stage["verify"][0]["run"] == str(tmp_path / "goga-gate-env" / "build-0-tests")
+        assert stage["verify"][0]["run"] == str(tmp_path / "goga-gate-env" / "build+0+tests")
 
         assert (stage_wrapper_base / "build").read_text() == (
             '#!/bin/sh\nexport FOO=bar\nexec /home/goga/bin/codex-as-claude.sh "$@"\n'
         )
-        assert (tmp_path / "goga-gate-env" / "build-0-tests").read_text() == (
+        assert (tmp_path / "goga-gate-env" / "build+0+tests").read_text() == (
             "#!/bin/sh\nexport GATE_KEY=gv\npytest -q\n"
         )
 

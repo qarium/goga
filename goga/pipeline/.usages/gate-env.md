@@ -43,7 +43,16 @@ step) field points at. The compiler emits the step exactly as it would
 without env; after compilation goga patches the claimed steps' lines in the
 written flow-file to point at their wrappers — a targeted patch; every other
 byte of the flow-file stays untouched, and a run whose gates declare no step
-env is not rewritten at all (byte-identical). The wrapper:
+env is not rewritten at all (byte-identical).
+
+Env delivery uses the workflow stage recorded by the compiler, including
+for workflow-only gates and loop-expanded copies. In a mixed gate, a
+workflow step at index i occupies the compiled index equal to the pipeline
+prefix length plus i. Equal labels remain independent. Direct callers that
+construct a gate with the default boundary can use the existing exact-id
+and loop-suffix lookup.
+
+The wrapper:
 
 1. exports the step's env values (above every global env layer),
 2. carries the payload — the authored script lines as-is on a script step
@@ -58,19 +67,17 @@ The engine withholds the author's Claude credentials — exactly
 command is not the bare alias `claude` (the AI-verify trust note: a bare
 `claude` verifier keeps its Claude credentials; every other command carries
 its own). A closure is never a bare command, so a `claude` AI step's closure
-re-injects the pair itself: the values present in the goga process
-environment at wrapper-generation time (the container entrypoint inherits
-the launch environment the engine re-distributes) are exported BENEATH the
-authored env, keeping the env-carrying reviewer authenticated exactly like
-the bare-alias form. An env-free `claude` step needs none of this — the
-compiler emits it as the bare `command: claude` and the engine passes the
-credentials natively.
+re-injects the pair from the effective AFM launch environment beneath the
+authored step env. The runner applies the same CLI, workflow, and configured
+overrides that it passes to AFM. Direct calls to `apply_gate_env_wrappers`
+use the process environment. An env-free `claude` step uses the bare
+`command: claude` and the engine passes the credentials natively.
 
 Layering and hygiene:
 
 - a key the authored env also sets is not re-injected — the authored value
   is the winner, one export line per key;
-- a key absent from the process environment contributes no export line (an
+- a key absent from the effective environment contributes no export line (an
   environment that authenticates stage agents elsewhere needs no
   re-injection);
 - only the two withheld keys are captured — a non-claude agent's closure
@@ -82,9 +89,10 @@ Layering and hygiene:
 
 Wrappers are generated per run in a container-local temp directory
 (`/tmp/goga-gate-env`, owner-only) and never touch the project directory.
-The file name composes the stage id, the step index, and the step name — the
-index guarantees uniqueness (step names are not unique-checked). Loop-expanded
-copies of a gated stage each receive their own wrapper with the same values.
+The file name separates the encoded stage id, authored workflow step index,
+and safe step name with `+`. The stage id and index identify the check even
+when labels repeat. Names over 255 bytes use a digest of the composed name.
+Loop-expanded copies each receive their own wrapper.
 
 ## What stays identical
 

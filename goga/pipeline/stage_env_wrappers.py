@@ -67,7 +67,7 @@ _LEGAL_ENV_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # The serialized stage-block header (``- id: NAME`` at column 0) and a
 # first-level stage field line (``  KEY:`` at exactly two spaces — deeper
 # indented lines are nested map entries or block-literal continuations).
-_HEADER_PATTERN = re.compile(r"^- id: (.*)$")
+_STAGE_HEADER_PREFIX = "- id: "
 _FIELD_PATTERN = re.compile(r"^  ([^\s:][^:]*):")
 
 # The indent of a first-level stage field line — the ``  script:`` patch's
@@ -197,12 +197,13 @@ def _write_owner_only(path: Path, script: str) -> None:
         path: The closure file path.
         script: The rendered sh closure text.
 
-    Creates the file with mode 0o700 (never create-then-chmod, which leaves a
-    umask-defaulted window in which the exported env layer is readable).
+    Creates the file with at most mode 0o700 and sets the exact mode before
+    writing the exported env layer, including when replacing an existing file.
     """
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o700)
 
     with os.fdopen(descriptor, "w") as handle:
+        os.fchmod(handle.fileno(), 0o700)
         handle.write(script)
 
 
@@ -247,28 +248,26 @@ def _render_payload_closure(env: dict[str, str], script: str) -> str:
     return f"#!/bin/sh\n{exports}{payload}"
 
 
-def _header_matches(line: str, stage_id: str) -> bool:
-    """Test one serialized line for being the ``- id:`` header of ``stage_id``.
+def _header_matches(lines: list[str], start: int, stage_id: str) -> bool:
+    """Test whether the complete serialized ``- id:`` value matches ``stage_id``.
 
     Args:
-        line: A serialized flow-file line.
+        lines: The serialized flow-file lines.
+        start: The candidate header's line index.
         stage_id: The claimed stage id.
 
     Returns:
-        ``True`` when the line is the stage's block header — the id compared
-        both as the raw scalar text and through a YAML scalar parse (ids the
-        serializer had to quote still match).
+        ``True`` when the decoded YAML stage id matches ``stage_id``.
     """
-    match = _HEADER_PATTERN.match(line)
-
-    if match is None:
+    if not lines[start].startswith(_STAGE_HEADER_PREFIX):
         return False
 
-    if match.group(1) == stage_id:
-        return True
+    # The ID value can wrap or contain blank lines. Keep the sequence and
+    # mapping indentation so YAML decodes its complete scalar as emitted.
+    end = _field_value_end(lines, start, _FIELD_INDENT)
 
     try:
-        return yaml.safe_load(match.group(1)) == stage_id
+        return yaml.safe_load("".join(lines[start:end]))[0]["id"] == stage_id
     except yaml.YAMLError:
         return False
 
@@ -302,10 +301,7 @@ def _find_stage_block(lines: list[str], stage_id: str) -> tuple[int, int]:
     if stages_at is None:
         raise ValueError("flow-file carries no top-level stages: section")
 
-    start = next(
-        (i for i, line in enumerate(lines[stages_at + 1 :], stages_at + 1) if _header_matches(line, stage_id)),
-        None,
-    )
+    start = next((i for i in range(stages_at + 1, len(lines)) if _header_matches(lines, i, stage_id)), None)
 
     if start is None:
         raise ValueError(f"stage {stage_id!r} missing from the flow-file")
@@ -358,20 +354,17 @@ def _patch_stage_command(text: str, stage_id: str, wrapper: str) -> str:
 
 
 def _field_value_end(body: list[str], field_at: int, field_indent: int) -> int:
-    """Measure the exclusive end of a stage field's serialized value.
+    """Measure the exclusive end of a serialized stage field's value.
 
     Args:
-        body: The stage block's member lines (``splitlines(keepends=True)``
-            form, without the ``- id:`` header).
-        field_at: The offset of the ``  script:`` field line.
-        field_indent: The field line's indent (a first-level stage field —
-            two spaces).
+        body: The serialized lines containing the field, with line endings.
+        field_at: The offset of the line carrying the field's key.
+        field_indent: The field key's indent, including after a sequence dash.
 
     Returns:
         The offset one past the field's last value line — the field line plus
-        any block-literal continuation lines (deeper than the field indent; a
-        blank line belongs to the literal only when a still-deeper line
-        follows it — a paragraph break inside the value). A single-line value
+        any continuation lines deeper than the field key. A blank line belongs
+        to the value when a deeper line follows it. A single-line value
         ends at ``field_at + 1``.
     """
     value_end = field_at + 1
