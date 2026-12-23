@@ -11,9 +11,9 @@ from unittest import mock
 import pytest
 import yaml
 from goga.pipeline import gate_env_wrappers
-from goga.pipeline.compiler import FlowStage, FlowVerify, FlowVerifyStep, compile_flow
+from goga.pipeline.compiler import FlowDocument, FlowStage, FlowVerify, FlowVerifyStep, compile_flow, serialize_flow
 from goga.pipeline.gate_env_wrappers import apply_gate_env_wrappers
-from goga.pipeline.workflow import parse_workflow
+from goga.pipeline.workflow import WorkflowDocument, parse_workflow
 
 # A STAGES pipeline-file with a gated stage, a loop-expanded stage, a gated
 # stage whose verify section precedes a depends_on list, and a plain stage —
@@ -56,6 +56,47 @@ def _compile(tmp_path: Path, workflow_text: str) -> tuple[list[FlowStage], objec
     _, doc = compile_flow(pipeline_path, flow_path, workflow=workflow)
 
     return doc.stages, workflow, flow_path, flow_path.read_text()
+
+
+def _deliver(
+    tmp_path: Path,
+    gates: dict[str, FlowVerify],
+    workflow_text: str,
+    *,
+    write_flow: bool = True,
+) -> tuple[list[FlowStage], WorkflowDocument, Path]:
+    """Hand-build the compiled stages of a delivery scenario and write the flow.
+
+    Args:
+        tmp_path: The test's tmp tree — the flow file lands here.
+        gates: The stage id → verify gate map; each stage carries exactly the
+            ``verify`` field with the stated source boundary.
+        workflow_text: The workflow YAML parsed into the delivery's workflow.
+        write_flow: Serialize the gates into ``flow.yml`` — ``False`` supplies
+            an absent path for a no-touch scenario.
+
+    Returns:
+        The stage list, the parsed workflow, and the flow path.
+    """
+    stages = [
+        FlowStage(id=stage_id, name=stage_id, depends_on=None, fields={"verify": gate})
+        for stage_id, gate in gates.items()
+    ]
+    flow_path = tmp_path / "flow.yml"
+
+    if write_flow:
+        flow_path.write_text(serialize_flow(FlowDocument(name="Deploy", description="d", stages=stages)))
+
+    return stages, parse_workflow(workflow_text), flow_path
+
+
+def _serialized_settings(text: str) -> list[str]:
+    """Collect the container-form settings lines of a serialized flow text."""
+    return [
+        line
+        for line in text.splitlines()
+        if line.lstrip().startswith(("max_failures:", "review_patience:", "fresh_correction:"))
+    ]
 
 
 class TestClosureGeneration:
@@ -632,3 +673,305 @@ class TestClaimsAndInvariants:
 
         assert not wrapper_base.exists()
         assert flow_path.read_text() == original
+
+
+class TestSourceBoundaryDelivery:
+    """The recorded source boundary selects the claims and addresses the workflow suffix."""
+
+    def test_mixed_gate_env_patches_only_workflow_suffix(
+        self,
+        tmp_path: Path,
+        wrapper_base: Path,
+    ) -> None:
+        """Only the env-carrying workflow suffix entries patch; the pipeline prefix stays verbatim."""
+        gate = FlowVerify(
+            steps=[
+                FlowVerifyStep(name="checks", run="make check", timeout="1h"),
+                FlowVerifyStep(name="checks", run="make lint", timeout="1h"),
+                FlowVerifyStep(name="checks", run="make verify", timeout="1h"),
+                FlowVerifyStep(name="checks", command="claude", prompt="Review"),
+            ],
+            pipeline_step_count=1,
+            workflow_stage_name="build",
+        )
+        stages, workflow, flow_path = _deliver(
+            tmp_path,
+            {"build": gate},
+            "stages:\n"
+            "  build:\n"
+            "    gates:\n"
+            "      - name: checks\n"
+            "        script: make lint\n"
+            "      - name: checks\n"
+            "        script: make verify\n"
+            "        env:\n"
+            "          A: '1'\n"
+            "      - name: checks\n"
+            "        agent: claude\n"
+            "        prompt: Review\n"
+            "        env:\n"
+            "          B: '2'\n",
+        )
+
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-fixture"}, clear=True):
+            result = apply_gate_env_wrappers(stages, workflow, flow_path)
+
+        rebuilt_gate = result[0].fields["verify"]
+        rebuilt = rebuilt_gate.steps
+
+        assert rebuilt[0] is gate.steps[0]
+        assert rebuilt[1] is gate.steps[1]
+        assert rebuilt[2].run == str(wrapper_base / "build-1-checks")
+        assert rebuilt[3].command == str(wrapper_base / "build-2-checks")
+        assert rebuilt[3].prompt == "Review"
+        assert (rebuilt_gate.pipeline_step_count, rebuilt_gate.workflow_stage_name) == (1, "build")
+
+        document = yaml.safe_load(flow_path.read_text())
+        serialized = document["stages"][0]["verify"]
+
+        assert serialized[0]["run"] == "make check"
+        assert serialized[1]["run"] == "make lint"
+        assert serialized[2]["run"] == str(wrapper_base / "build-1-checks")
+        assert serialized[3]["command"] == str(wrapper_base / "build-2-checks")
+
+        script_closure = (wrapper_base / "build-1-checks").read_text()
+
+        assert "export A=1" in script_closure
+        assert "make verify" in script_closure
+
+        ai_closure = (wrapper_base / "build-2-checks").read_text()
+
+        assert ai_closure == (
+            '#!/bin/sh\nexport ANTHROPIC_API_KEY=sk-fixture\nexport B=2\nexec /home/goga/bin/claude-as-claude.sh "$@"\n'
+        )
+        assert ai_closure.index("export ANTHROPIC_API_KEY=") < ai_closure.index("export B=2")
+
+        assert stat.S_IMODE((wrapper_base / "build-1-checks").stat().st_mode) == 0o700
+        assert stat.S_IMODE((wrapper_base / "build-2-checks").stat().st_mode) == 0o700
+        assert stat.S_IMODE(wrapper_base.stat().st_mode) == 0o700
+
+    def test_gate_env_missing_target_fails_before_any_write(
+        self,
+        tmp_path: Path,
+        wrapper_base: Path,
+    ) -> None:
+        """A claimed address with no compiled or serialized target aborts with no wrapper and no flow write."""
+        workflow_text = (
+            "stages:\n"
+            "  build:\n"
+            "    gates:\n"
+            "      - name: wf1\n"
+            "        script: make lint\n"
+            "        env:\n"
+            "          A: '1'\n"
+            "      - name: wf2\n"
+            "        script: make verify\n"
+            "        env:\n"
+            "          A: '1'\n"
+        )
+        workflow = parse_workflow(workflow_text)
+        flow_path = tmp_path / "flow.yml"
+        full = [
+            FlowVerifyStep(name="base", run="make check", timeout="1h"),
+            FlowVerifyStep(name="wf1", run="make lint", timeout="1h"),
+            FlowVerifyStep(name="wf2", run="make verify", timeout="1h"),
+        ]
+
+        def _flow_text(steps: list[FlowVerifyStep]) -> str:
+            stage = FlowStage(
+                id="build",
+                name="build",
+                depends_on=None,
+                fields={"verify": FlowVerify(steps=steps, pipeline_step_count=1, workflow_stage_name="build")},
+            )
+
+            return serialize_flow(FlowDocument(name="Deploy", description="d", stages=[stage]))
+
+        # Model failure: the in-memory gate lacks the compiled address 2 the
+        # second env-declaring workflow step plans.
+        flow_path.write_text(_flow_text(full))
+        before = flow_path.read_bytes()
+        trimmed = FlowVerify(steps=full[:2], pipeline_step_count=1, workflow_stage_name="build")
+        stages = [FlowStage(id="build", name="build", depends_on=None, fields={"verify": trimmed})]
+
+        with pytest.raises(ValueError, match=r"stage build gate env addresses verify step 2"):
+            apply_gate_env_wrappers(stages, workflow, flow_path)
+
+        assert flow_path.read_bytes() == before
+        assert not wrapper_base.exists()
+
+        # Serialized failure: the compiled gate carries the address but the
+        # flow-file holds fewer step entries.
+        flow_path.write_text(_flow_text(full[:2]))
+        before = flow_path.read_bytes()
+        stages = [
+            FlowStage(
+                id="build",
+                name="build",
+                depends_on=None,
+                fields={"verify": FlowVerify(steps=full, pipeline_step_count=1, workflow_stage_name="build")},
+            )
+        ]
+
+        with pytest.raises(ValueError, match="fewer than 3 verify steps"):
+            apply_gate_env_wrappers(stages, workflow, flow_path)
+
+        assert flow_path.read_bytes() == before
+        assert not wrapper_base.exists()
+
+    def test_pipeline_only_gate_no_env_claim_no_flow_touch(
+        self,
+        tmp_path: Path,
+        wrapper_base: Path,
+    ) -> None:
+        """A pipeline-only gate borrows nothing — no claim, no flow read, no wrapper directory."""
+        gate = FlowVerify(steps=[FlowVerifyStep(name="base", run="make check", timeout="1h")], pipeline_step_count=1)
+        stages, workflow, flow_path = _deliver(
+            tmp_path,
+            {"build": gate},
+            "stages:\n"
+            "  other:\n"
+            "    gates:\n"
+            "      - name: wf\n"
+            "        script: make verify\n"
+            "        env:\n"
+            "          A: '1'\n",
+            write_flow=False,
+        )
+
+        result = apply_gate_env_wrappers(stages, workflow, flow_path)
+
+        assert result is stages
+        assert not flow_path.exists()
+        assert not wrapper_base.exists()
+
+    def test_pipeline_only_id_resembling_loop_copy_not_claimed(
+        self,
+        tmp_path: Path,
+        wrapper_base: Path,
+    ) -> None:
+        """An id matching a gated stage's loop suffix stays unclaimed when its gate is pipeline-only."""
+        build_gate = FlowVerify(
+            steps=[FlowVerifyStep(name="wf", run="make verify", timeout="1h")],
+            workflow_stage_name="build",
+        )
+        copy_gate = FlowVerify(
+            steps=[FlowVerifyStep(name="base", run="make check", timeout="1h")],
+            pipeline_step_count=1,
+        )
+        stages, workflow, flow_path = _deliver(
+            tmp_path,
+            {"build": build_gate, "build-2": copy_gate},
+            "stages:\n"
+            "  build:\n"
+            "    gates:\n"
+            "      - name: wf\n"
+            "        script: make verify\n"
+            "        env:\n"
+            "          A: '1'\n",
+        )
+
+        result = apply_gate_env_wrappers(stages, workflow, flow_path)
+
+        assert result[1] is stages[1]
+
+        document = yaml.safe_load(flow_path.read_text())
+        by_id = {stage["id"]: stage for stage in document["stages"]}
+
+        assert by_id["build-2"]["verify"][0]["run"] == "make check"
+        assert by_id["build"]["verify"][0]["run"] == str(wrapper_base / "build-0-wf")
+        assert [path.name for path in sorted(wrapper_base.iterdir())] == ["build-0-wf"]
+
+    def test_zero_prefix_keeps_legacy_selection_for_direct_callers(
+        self,
+        tmp_path: Path,
+        wrapper_base: Path,
+    ) -> None:
+        """A boundary-free gate keeps the exact-id and loop-suffix claim resolution."""
+        stages, workflow, flow_path = _deliver(
+            tmp_path,
+            {
+                "build": FlowVerify(steps=[FlowVerifyStep(name="wf", run="make verify", timeout="1h")]),
+                "build-2": FlowVerify(steps=[FlowVerifyStep(name="wf", run="make verify", timeout="1h")]),
+            },
+            "stages:\n"
+            "  build:\n"
+            "    gates:\n"
+            "      - name: wf\n"
+            "        script: make verify\n"
+            "        env:\n"
+            "          A: '1'\n",
+        )
+
+        result = apply_gate_env_wrappers(stages, workflow, flow_path)
+
+        build_run = result[0].fields["verify"].steps[0].run
+        copy_run = result[1].fields["verify"].steps[0].run
+
+        assert build_run != copy_run
+        assert Path(build_run).parent == wrapper_base
+        assert Path(copy_run).parent == wrapper_base
+        assert Path(build_run).exists()
+        assert Path(copy_run).exists()
+
+        for rebuilt_gate in (result[0].fields["verify"], result[1].fields["verify"]):
+            assert (rebuilt_gate.pipeline_step_count, rebuilt_gate.workflow_stage_name) == (0, None)
+
+        document = yaml.safe_load(flow_path.read_text())
+        by_id = {stage["id"]: stage for stage in document["stages"]}
+
+        assert by_id["build"]["verify"][0]["run"] == build_run
+        assert by_id["build-2"]["verify"][0]["run"] == copy_run
+
+    def test_rebuilt_gate_preserves_settings_and_boundary(
+        self,
+        tmp_path: Path,
+        wrapper_base: Path,
+    ) -> None:
+        """The rebuilt gate keeps the settings lines and the source boundary byte-for-byte."""
+        gate = FlowVerify(
+            steps=[
+                FlowVerifyStep(name="base", run="make check", timeout="1h"),
+                FlowVerifyStep(name="wf", run="make verify", timeout="1h"),
+            ],
+            max_failures=3,
+            review_patience=0,
+            fresh_correction=False,
+            pipeline_step_count=1,
+            workflow_stage_name="build",
+        )
+        stages, workflow, flow_path = _deliver(
+            tmp_path,
+            {"build": gate},
+            "gates: {max_iterations: 3, patience: 0, fresh_correction: false}\n"
+            "stages:\n"
+            "  build:\n"
+            "    gates:\n"
+            "      - name: wf\n"
+            "        script: make verify\n"
+            "        env:\n"
+            "          A: '1'\n",
+        )
+
+        before_settings = _serialized_settings(flow_path.read_text())
+
+        result = apply_gate_env_wrappers(stages, workflow, flow_path)
+
+        rebuilt_gate = result[0].fields["verify"]
+
+        assert (rebuilt_gate.max_failures, rebuilt_gate.review_patience, rebuilt_gate.fresh_correction) == (3, 0, False)
+        assert rebuilt_gate.fresh_correction is False
+        assert (rebuilt_gate.pipeline_step_count, rebuilt_gate.workflow_stage_name) == (1, "build")
+
+        after_settings = _serialized_settings(flow_path.read_text())
+
+        assert after_settings == before_settings
+        assert [line.strip() for line in after_settings] == [
+            "max_failures: 3",
+            "review_patience: 0",
+            "fresh_correction: false",
+        ]
+
+        assert rebuilt_gate.steps[0] is gate.steps[0]
+        assert rebuilt_gate.steps[1].run == str(wrapper_base / "build-0-wf")
+        assert (wrapper_base / "build-0-wf").exists()
