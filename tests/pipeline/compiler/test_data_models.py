@@ -1,9 +1,10 @@
-"""Contract and logic tests for the eleven compiler-cell dataclass models.
+"""Contract and logic tests for the twelve compiler-cell dataclass models.
 
-Covers ``PipelineHeader``, ``PipelineAssistant``, ``PhaseStep``,
-``StageStep``, ``PhasesBody``, ``StagesBody``, ``FlowStage``,
-``FlowDocument``, ``FlowCollaboration``, ``FlowTeamMember`` and
-``FlowAssistant`` — every data model that is not the ``BodyFormat`` enum.
+Covers ``PipelineHeader``, ``PipelineAssistant``, ``PipelineGateStep``,
+``PhaseStep``, ``StageStep``, ``PhasesBody``, ``StagesBody``,
+``FlowStage``, ``FlowDocument``, ``FlowCollaboration``,
+``FlowTeamMember`` and ``FlowAssistant`` — every data model that is not
+the ``BodyFormat`` enum.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from goga.pipeline.compiler import (
     PhasesBody,
     PhaseStep,
     PipelineAssistant,
+    PipelineGateStep,
     PipelineHeader,
     StagesBody,
     StageStep,
@@ -51,6 +53,49 @@ class TestDataModelsContract:
 
         assert header.name == "Goga feature"
         assert header.description == "Feature implementation"
+
+    def test_facade_exports_pipeline_gate_step(self) -> None:
+        """PipelineGateStep is importable from the facade, listed in ``__all__`` and the model's own class."""
+        import goga.pipeline.compiler as facade
+        from goga.pipeline.compiler import pipeline_gate_step
+
+        assert facade.PipelineGateStep is PipelineGateStep
+        assert PipelineGateStep is pipeline_gate_step.PipelineGateStep
+        assert "PipelineGateStep" in facade.__all__
+        assert facade.__all__.index("PipelineGateStep") == facade.__all__.index("PipelineDocument") + 1
+        assert facade.__all__.index("PipelineHeader") == facade.__all__.index("PipelineGateStep") + 1
+
+    def test_pipeline_gate_step_module_defines_only_the_model(self) -> None:
+        """The defining module keeps every helper private — the class is its only public one."""
+        from goga.pipeline.compiler import pipeline_gate_step
+
+        public_classes = [
+            name
+            for name, value in vars(pipeline_gate_step).items()
+            if not name.startswith("_") and inspect.isclass(value)
+        ]
+
+        assert public_classes == ["PipelineGateStep"]
+
+    def test_pipeline_gate_step_is_kw_only_dataclass(self) -> None:
+        """Every field of PipelineGateStep is keyword-only."""
+        assert is_kw_only_dataclass(PipelineGateStep)
+
+    def test_pipeline_gate_step_signature_matches_contract(self) -> None:
+        """The signature matches the contract — three fields, ``name`` required, payloads defaulting to ``None``.
+
+        name, script, prompt in the declared order; ``name`` carries no
+        default, ``script``/``prompt`` default to ``None`` (absence stays
+        distinguishable from every authored value). No delivery fields —
+        ``agent``, ``env``, ``timeout`` and ``retry`` are workflow-file
+        territory; no command composition or timeout materialization.
+        """
+        parameters = list(inspect.signature(PipelineGateStep).parameters.values())
+        empty = inspect.Parameter.empty
+
+        assert [parameter.name for parameter in parameters] == ["name", "script", "prompt"]
+        assert [parameter.default for parameter in parameters] == [empty, None, None]
+        assert [parameter.annotation for parameter in parameters] == ["str", "str | None", "str | None"]
 
     def test_pipeline_assistant_importable_from_facade(self) -> None:
         """PipelineAssistant is importable from the facade and listed in ``__all__``."""
@@ -201,6 +246,7 @@ class TestDataModelsContract:
         [
             PipelineHeader,
             PipelineAssistant,
+            PipelineGateStep,
             PhaseStep,
             StageStep,
             PhasesBody,
@@ -282,6 +328,44 @@ class TestDataModelsLogic:
         """PipelineAssistant is keyword-only — positional construction raises TypeError."""
         with pytest.raises(TypeError):
             PipelineAssistant("x", None, None, "start")  # type: ignore[misc]
+
+    def test_pipeline_gate_step_defaults_materialize_absence(self) -> None:
+        """Constructing with name only yields None for both payload fields."""
+        gate = PipelineGateStep(name="checks")
+
+        assert gate.name == "checks"
+        assert gate.script is None
+        assert gate.prompt is None
+
+    def test_pipeline_gate_step_name_is_required(self) -> None:
+        """Constructing without name raises TypeError — no default label exists."""
+        with pytest.raises(TypeError):
+            PipelineGateStep()  # type: ignore[call-arg]
+
+    def test_pipeline_gate_step_positional_construction_rejected(self) -> None:
+        """PipelineGateStep is keyword-only — positional construction raises TypeError."""
+        with pytest.raises(TypeError):
+            PipelineGateStep("checks", "make check")  # type: ignore[misc]
+
+    def test_pipeline_gate_step_carries_both_payload_forms(self) -> None:
+        """Script and prompt instances carry their payloads verbatim."""
+        shell = PipelineGateStep(name="checks", script="pytest -q")
+        review = PipelineGateStep(name="review", prompt="Review the change.")
+
+        assert shell == PipelineGateStep(name="checks", script="pytest -q")
+        assert shell.prompt is None
+        assert review == PipelineGateStep(name="review", prompt="Review the change.")
+        assert review.script is None
+
+    def test_pipeline_gate_step_performs_no_exclusivity_check(self) -> None:
+        """The model accepts degenerate programmatic instances — compile_flow rejects them defensively."""
+        neither = PipelineGateStep(name="g")
+        both = PipelineGateStep(name="g", script="make check", prompt="Review the change.")
+
+        assert neither.script is None
+        assert neither.prompt is None
+        assert both.script == "make check"
+        assert both.prompt == "Review the change."
 
     def test_step_assistants_field_defaults_none_and_carries_authored_map(self) -> None:
         """The typed assistants field defaults to None and carries an authored map."""
