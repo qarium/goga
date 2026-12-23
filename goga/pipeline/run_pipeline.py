@@ -456,7 +456,23 @@ def run_pipeline(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917, C901 — the 24-s
     # transformer with no environment-variable reads.
     root_dir = str(Path.cwd().resolve())
 
-    # Step 13: derive the in-container project name from the git origin remote URL
+    # Step 13: resolve the effective global agent — the workflow-global run
+    # settings layer of the run: the agent field of the overlay workflow
+    # document when it carries one, otherwise the effective configuration's
+    # pipeline.agent (an empty default when the config carries no section;
+    # the workflow layer off or no workflow resolved — the effective
+    # pipeline.agent holds the role, behavior byte-identical to the
+    # pre-layer law). Resolved BEFORE the compile so the pipeline prompt
+    # checks can consume the global tier at compile time. The resolved value
+    # feeds exactly the four consumption points below — the compile feed (the
+    # pipeline prompt gates), the per-stage wrapper generation (its exec
+    # fallback tier), the afm configuration write (the client command and
+    # the assistant fallback) — and nothing else; one resolution, no second
+    # resolution anywhere.
+    workflow_agent = overlay.workflow.agent if overlay.workflow is not None else None
+    effective_agent = workflow_agent if workflow_agent is not None else config.pipeline.agent
+
+    # Step 14: derive the in-container project name from the git origin remote URL
     # for the ``[<project-name>]`` description prefix (Part 2). OUTPUT-only context,
     # mirroring ``root_dir`` — derived here from the environment, never read from
     # config, and ``resolve_project_name`` never raises so it cannot abort the run.
@@ -466,21 +482,13 @@ def run_pipeline(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917, C901 — the 24-s
     project_name = resolve_project_name()
 
     pipeline_doc, flow_doc = compile_flow(
-        pipeline_path, flow_path, workflow=overlay.workflow, root_dir=root_dir, project_name=project_name
+        pipeline_path,
+        flow_path,
+        workflow=overlay.workflow,
+        root_dir=root_dir,
+        project_name=project_name,
+        global_agent=effective_agent,
     )
-
-    # Step 14: resolve the effective global agent — the workflow-global run
-    # settings layer of the run: the agent field of the overlay workflow
-    # document when it carries one, otherwise the effective configuration's
-    # pipeline.agent (an empty default when the config carries no section;
-    # the workflow layer off or no workflow resolved — the effective
-    # pipeline.agent holds the role, behavior byte-identical to the
-    # pre-layer law). The resolved value feeds exactly the three
-    # consumption points below — the per-stage wrapper generation (its exec
-    # fallback tier), the afm configuration write (the client command and
-    # the assistant fallback) — and nothing else.
-    workflow_agent = overlay.workflow.agent if overlay.workflow is not None else None
-    effective_agent = workflow_agent if workflow_agent is not None else config.pipeline.agent
 
     # Step 15: apply the per-stage env wrappers — a targeted post-compile
     # script/command rewrite of exactly the env-declaring stages in the
@@ -505,9 +513,9 @@ def run_pipeline(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917, C901 — the 24-s
     _materialize_prompts(afm_dir, pipeline_doc.header.roles)
 
     # Step 17: author the afm home — write the afm configuration file with the
-    # effective global agent (resolved at step 14), the compiled flow
+    # effective global agent (resolved at step 13), the compiled flow
     # document, the overlay workflow, and the parsed pipeline document (the
-    # step-13 ``compile_flow`` return, the carrier of the stage-body
+    # step-14 ``compile_flow`` return, the carrier of the stage-body
     # declarations) — the whole file at the fixed in-container home path,
     # before the launch. The documents are the very objects the flow-file
     # was serialized from and compiled from (the merged workflow when a

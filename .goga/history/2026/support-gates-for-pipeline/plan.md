@@ -977,8 +977,8 @@ it through. Covers the `run_pipeline` contract changes in
 
 **CRITICAL: `CODEMANIFEST` files — read-only contract definitions. Do NOT modify them. If implementation does not match the contract, fix the implementation — never fix the contract.**
 
-- [ ] **Declaration**: declare Task 6 (run coordination global-agent reorder) being executed
-- [ ] **Contract tests**: extend `tests/pipeline/test_run_pipeline_workflow.py` with `test_run_pipeline_resolves_global_agent_before_compile` (the design's test stack trace; the existing run harness with pipeline `deploy` and port 50321): parameterize on the effective tier — workflow agent `reviewer` and config `coder`; workflow disabled and config `coder`; no workflow and absent pipeline config. Expected to fail at this stage.
+- [x] **Declaration**: declare Task 6 (run coordination global-agent reorder) being executed
+- [x] **Contract tests**: extend `tests/pipeline/test_run_pipeline_workflow.py` with `test_run_pipeline_resolves_global_agent_before_compile` (the design's test stack trace; the existing run harness with pipeline `deploy` and port 50321): parameterize on the effective tier — workflow agent `reviewer` and config `coder`; workflow disabled and config `coder`; no workflow and absent pipeline config. Expected to fail at this stage.
 
 Context — steps 13–15 (verbatim from the design):
 
@@ -996,15 +996,15 @@ Context — steps 13–15 (verbatim from the design):
     apply_gate_env_wrappers(flow_doc.stages, overlay.workflow, flow_path)
 ```
 
-- [ ] **Code**: `run_pipeline.py` — move the resolution block (verbatim formula, unchanged) to the new step 13 (above `resolve_project_name`); step 14 calls `compile_flow(..., global_agent=effective_agent)`; step 15 unchanged in content (both wrapper applications); steps 16–24 keep their numbers — the step-17 comment reference renumbered to step 13; the module docstring's step enumeration updated
-- [ ] **REPL checkpoint**: in the REPL (or a scratch `.venv/bin/python -c` run against the mocked harness), observe the reorder: `compile_flow` receives the effective agent keyword before the wrappers run — the mock assertion pins the captured kwargs
-- [ ] **Interface verification**: `.venv/bin/python -m pytest tests/pipeline/test_run_pipeline_workflow.py -v` — the new test passes
-- [ ] **Logic tests (from the design's test stack trace)**: `test_run_pipeline_resolves_global_agent_before_compile` — capture the compile and wrapper/config call arguments with the harness mocks; run `run_pipeline("deploy", project_dir, user_dir, 50321, no_workflow=disabled)`; assertions: `exit_code == 0`; the captured compile keyword equals `reviewer`, `coder`, or `None` for the respective fixture; the stage wrapper and the config writer receive that same value, with compile called first (resolution-before-compile ordering)
-- [ ] **Existing-test update**: `tests/pipeline/test_run_pipeline.py::test_run_pipeline_resolves_user_source_when_only_in_user_dir` — extend the exact compile mock assertion with `global_agent=None`
-- [ ] **Debugging**: `.venv/bin/python -m pytest tests/pipeline/test_run_pipeline_workflow.py tests/pipeline/test_run_pipeline.py tests/pipeline/test_run_pipeline_hooks.py tests/pipeline/test_run_pipeline_contract.py -x` — fix implementation code until all tests pass (do NOT fix test code)
-- [ ] **Contract re-verification**: one resolution, four consumption points (the compile feed, the AFM client command, the per-stage wrapper exec fallback, the assistant fallback) — no second resolution anywhere; the `run_pipeline` public signature unchanged; steps 16–24 keep their numbers; no workflow / layer off → `config.pipeline.agent` holds the role (absent section → `None` → pipeline prompt gates fall to AFM's `claude`)
-- [ ] **Lint**: `.venv/bin/python -m ruff check goga/ tests/` + `.venv/bin/python -m ruff format --check goga/pipeline/run_pipeline.py tests/pipeline/test_run_pipeline_workflow.py tests/pipeline/test_run_pipeline.py` — fix formatting if necessary
-- [ ] **Completion**: mark checkboxes complete
+- [x] **Code**: `run_pipeline.py` — move the resolution block (verbatim formula, unchanged) to the new step 13 (above `resolve_project_name`); step 14 calls `compile_flow(..., global_agent=effective_agent)`; step 15 unchanged in content (both wrapper applications); steps 16–24 keep their numbers — the step-17 comment reference renumbered to step 13; the module docstring's step enumeration updated
+- [x] **REPL checkpoint**: in the REPL (or a scratch `.venv/bin/python -c` run against the mocked harness), observe the reorder: `compile_flow` receives the effective agent keyword before the wrappers run — the mock assertion pins the captured kwargs
+- [x] **Interface verification**: `.venv/bin/python -m pytest tests/pipeline/test_run_pipeline_workflow.py -v` — the new test passes
+- [x] **Logic tests (from the design's test stack trace)**: `test_run_pipeline_resolves_global_agent_before_compile` — capture the compile and wrapper/config call arguments with the harness mocks; run `run_pipeline("deploy", project_dir, user_dir, 50321, no_workflow=disabled)`; assertions: `exit_code == 0`; the captured compile keyword equals `reviewer`, `coder`, or `None` for the respective fixture; the stage wrapper and the config writer receive that same value, with compile called first (resolution-before-compile ordering)
+- [x] **Existing-test update**: `tests/pipeline/test_run_pipeline.py::test_run_pipeline_resolves_user_source_when_only_in_user_dir` — extend the exact compile mock assertion with `global_agent=None`
+- [x] **Debugging**: `.venv/bin/python -m pytest tests/pipeline/test_run_pipeline_workflow.py tests/pipeline/test_run_pipeline.py tests/pipeline/test_run_pipeline_hooks.py tests/pipeline/test_run_pipeline_contract.py -x` — fix implementation code until all tests pass (do NOT fix test code)
+- [x] **Contract re-verification**: one resolution, four consumption points (the compile feed, the AFM client command, the per-stage wrapper exec fallback, the assistant fallback) — no second resolution anywhere; the `run_pipeline` public signature unchanged; steps 16–24 keep their numbers; no workflow / layer off → `config.pipeline.agent` holds the role (absent section → `None` → pipeline prompt gates fall to AFM's `claude`)
+- [x] **Lint**: `.venv/bin/python -m ruff check goga/ tests/` + `.venv/bin/python -m ruff format --check goga/pipeline/run_pipeline.py tests/pipeline/test_run_pipeline_workflow.py tests/pipeline/test_run_pipeline.py` — fix formatting if necessary
+- [x] **Completion**: mark checkboxes complete
 
 ### Task 7: `apply_gate_env_wrappers` — source-aware boundary delivery (TDD coding)
 

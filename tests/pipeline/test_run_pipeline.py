@@ -124,14 +124,17 @@ class TestRunPipelineLogic:
         # compile_flow receives the user-dir pipeline path (resolved), the flow
         # path, the resolved workflow (None — no workflow env, no basename
         # file at <cwd>/.goga/workflows/deploy.yml), the in-container
-        # project root as root_dir (resolved from Path.cwd()), and the resolved
-        # project_name (OUTPUT-only context derived from git at step 7).
+        # project root as root_dir (resolved from Path.cwd()), the resolved
+        # project_name (OUTPUT-only context derived from git at step 7), and
+        # the effective global agent (None — the autouse minimal config
+        # carries no agent and no workflow resolved).
         mock_compile.assert_called_once_with(
             (user_dir / "deploy.yml").resolve(),
             afm_dir / "flow.yml",
             workflow=None,
             root_dir=str(Path.cwd().resolve()),
             project_name="widget",
+            global_agent=None,
         )
         mock_run_flow.assert_called_once_with(
             afm_dir / "flow.yml", 50321, max_parallel=None, exit_on_fail=False, env={}
