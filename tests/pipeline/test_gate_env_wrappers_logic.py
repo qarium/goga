@@ -1053,6 +1053,62 @@ class TestSourceBoundaryDelivery:
 class TestCompileDeliveryOwnership:
     """The compile-to-delivery chain — the recorded boundary drives claims through a REAL compile."""
 
+    @pytest.mark.parametrize(
+        ("stage_id", "gate_name"),
+        [("検" * 32, "check"), ("build", "check" * 60)],
+        ids=["non-ascii-stage-id", "long-gate-name"],
+    )
+    def test_long_wrapper_names_deliver_distinct_closures(
+        self, tmp_path: Path, wrapper_base: Path, stage_id: str, gate_name: str
+    ) -> None:
+        stages, workflow, flow_path = _compile_pipeline(
+            tmp_path,
+            f"name: Deploy\ndescription: d\n---\n{stage_id}: {{title: Build}}\n",
+            f"stages:\n  {stage_id}:\n    gates:\n"
+            f"      - {{name: {gate_name}, script: echo first, env: {{FIXTURE: first}}}}\n"
+            f"      - {{name: {gate_name}, script: echo second, env: {{FIXTURE: second}}}}\n",
+        )
+
+        result = apply_gate_env_wrappers(stages, workflow, flow_path)
+
+        runs = [step.run for step in result[0].fields["verify"].steps]
+        paths = [Path(run) for run in runs]
+        assert len(set(paths)) == 2
+        assert set(wrapper_base.iterdir()) == set(paths)
+        assert paths[0].read_text() == "#!/bin/sh\nexport FIXTURE=first\necho first\n"
+        assert paths[1].read_text() == "#!/bin/sh\nexport FIXTURE=second\necho second\n"
+        serialized = yaml.safe_load(flow_path.read_text())["stages"][0]["verify"]
+        assert [step["run"] for step in serialized] == runs
+
+        repeat = apply_gate_env_wrappers(result, workflow, flow_path)
+        assert [step.run for step in repeat[0].fields["verify"].steps] == runs
+
+    def test_literal_quotes_in_stage_id_select_its_own_verify_block(self, tmp_path: Path, wrapper_base: Path) -> None:
+        stages, workflow, flow_path = _compile_pipeline(
+            tmp_path,
+            "name: Deploy\ndescription: d\n---\n"
+            "'on':\n"
+            "  title: Baseline\n"
+            "  gates:\n"
+            "    - {name: baseline, script: echo baseline}\n"
+            "\"'on'\": {title: Workflow}\n",
+            "stages:\n"
+            "  \"'on'\":\n"
+            "    gates:\n"
+            "      - {name: workflow, script: echo workflow, env: {FIXTURE: value}}\n",
+        )
+
+        baseline = yaml.safe_load(flow_path.read_text())["stages"][0]
+        result = apply_gate_env_wrappers(stages, workflow, flow_path)
+
+        assert result[0] is stages[0]
+        wrapper = Path(result[1].fields["verify"].steps[0].run)
+        assert wrapper.parent == wrapper_base
+        assert wrapper.read_text() == "#!/bin/sh\nexport FIXTURE=value\necho workflow\n"
+        by_id = {stage["id"]: stage for stage in yaml.safe_load(flow_path.read_text())["stages"]}
+        assert by_id["on"] == baseline
+        assert by_id["'on'"]["verify"][0]["run"] == str(wrapper)
+
     def test_hyphenated_stage_and_gate_names_get_distinct_closures(self, tmp_path: Path, wrapper_base: Path) -> None:
         """Stage and step names with hyphens cannot cause closures to share a file."""
         stages, workflow, flow_path = _compile_pipeline(

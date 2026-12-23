@@ -256,17 +256,12 @@ def _header_matches(line: str, stage_id: str) -> bool:
         stage_id: The claimed stage id.
 
     Returns:
-        ``True`` when the line is the stage's block header — the id compared
-        both as the raw scalar text and through a YAML scalar parse (ids the
-        serializer had to quote still match).
+        ``True`` when the line's decoded YAML stage id matches ``stage_id``.
     """
     match = _HEADER_PATTERN.match(line)
 
     if match is None:
         return False
-
-    if match.group(1) == stage_id:
-        return True
 
     try:
         return yaml.safe_load(match.group(1)) == stage_id

@@ -93,7 +93,8 @@ Wrappers are generated per run in a container-local temp directory
 (`/tmp/goga-gate-env`, owner-only) and never touch the project directory.
 The file name separates the encoded stage id, authored workflow step index,
 and safe step name with `+`. The stage id and index identify the check even
-when labels repeat. Loop-expanded copies each receive their own wrapper.
+when labels repeat. Names over 255 bytes use a digest of the composed name.
+Loop-expanded copies each receive their own wrapper.
 
 ## What stays identical
 

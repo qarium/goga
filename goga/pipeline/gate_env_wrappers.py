@@ -6,6 +6,7 @@ authenticates the way the bare-alias form does."""
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -29,6 +30,7 @@ logger = logging.getLogger(__name__)
 # under /workspace or the project directory. A module constant so the tests
 # (and only they) can relocate it.
 _GATE_WRAPPER_BASE = Path("/tmp/goga-gate-env")
+_MAX_WRAPPER_NAME_BYTES = 255
 
 # The authored agent of an AI step whose closure re-injects the withheld
 # credential pair: the engine withholds the pair from any AI verifier whose
@@ -470,9 +472,9 @@ def _plan_gate_closures(
         (the pipeline prefix length plus the authored workflow index — the
         workflow suffix of the compiled verify list); the authored index
         keeps the step-kind lookup and the closure rendering, and composes
-        the file name with the stage id and the step name through the shared
-        safe-name helper (two steps of one stage never collide — step names
-        are not unique-checked).
+        the file name with the stage id and the safe step name. Longer names
+        use a digest of the composed name, including the authored index so
+        repeated step names still get distinct wrappers.
 
     Raises:
         ValueError: When a prefix is negative or a compiled index addresses
@@ -503,6 +505,10 @@ def _plan_gate_closures(
 
             # The encoded stage id and safe step name cannot contain the separator.
             wrapper_name = f"{stage_key}+{authored_index}+{_wrapper_file_name(step.name)}"
+            # All components are ASCII. The digest form has only one separator.
+            if len(wrapper_name) > _MAX_WRAPPER_NAME_BYTES:
+                wrapper_name = f"gate+{hashlib.sha256(wrapper_name.encode()).hexdigest()}"
+
             planned[compiled_index] = (authored_index, step, base / wrapper_name)
 
         plans[stage_id] = planned
