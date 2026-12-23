@@ -5,7 +5,10 @@ form (a gate carrying no authored setting — the serializer writes the steps
 alone), the container form (steps plus authored retry settings under the
 engine vocabulary), the authored-zero boundary (``max_failures: 0`` and
 ``review_patience: 0`` are VALUES, never absences, so the serializer keys on
-``is None``, never on truthiness), and the required ``steps`` field.
+``is None``, never on truthiness), the required ``steps`` field, and the
+in-memory source boundary (``pipeline_step_count``/``workflow_stage_name``
+— direct construction defaults to no provenance, keeping the legacy
+delivery path; an authored ``0`` prefix IS a value, never an omission).
 """
 
 from __future__ import annotations
@@ -83,9 +86,49 @@ class TestFlowVerifyLogic:
 
         assert gate.steps == [first, second]
 
+    def test_flow_verify_boundary_defaults_carry_no_provenance(self) -> None:
+        """Direct construction without metadata defaults to prefix ``0`` and source ``None``.
+
+        The default pair keeps the legacy delivery path — a gate built
+        outside the compiler (tests, tools) is addressed exactly as before
+        the boundary existed.
+        """
+        gate = FlowVerify(steps=[FlowVerifyStep(name="t", run="pytest")])
+
+        assert gate.pipeline_step_count == 0
+        assert gate.workflow_stage_name is None
+
+    def test_flow_verify_boundary_fields_stored_verbatim(self) -> None:
+        """Authored boundary values round-trip verbatim, in both field orders of the mixed-suffix law."""
+        pipeline_only = FlowVerify(
+            steps=[FlowVerifyStep(name="t", run="pytest")],
+            pipeline_step_count=1,
+        )
+        workflow_only = FlowVerify(steps=[], workflow_stage_name="build")
+        mixed = FlowVerify(steps=[], pipeline_step_count=1, workflow_stage_name="build")
+
+        assert pipeline_only.pipeline_step_count == 1
+        assert pipeline_only.workflow_stage_name is None
+
+        assert workflow_only.pipeline_step_count == 0
+        assert workflow_only.workflow_stage_name == "build"
+
+        assert mixed.pipeline_step_count == 1
+        assert mixed.workflow_stage_name == "build"
+
+    def test_flow_verify_authored_zero_prefix_is_a_value(self) -> None:
+        """An authored ``0`` prefix IS a value — distinguishable in the model from an explicit ``None`` name."""
+        gate = FlowVerify(steps=[], pipeline_step_count=0, workflow_stage_name=None)
+
+        assert gate.pipeline_step_count == 0
+        assert gate.pipeline_step_count is not None
+        assert gate.workflow_stage_name is None
+
     def test_equality_of_identical_constructions(self) -> None:
         """Two gates with identical fields compare equal; a differing setting does not."""
         steps = [FlowVerifyStep(name="t", run="pytest")]
 
         assert FlowVerify(steps=steps) == FlowVerify(steps=steps)
         assert FlowVerify(steps=steps) != FlowVerify(steps=steps, max_failures=1)
+        assert FlowVerify(steps=steps) != FlowVerify(steps=steps, pipeline_step_count=1)
+        assert FlowVerify(steps=steps) != FlowVerify(steps=steps, workflow_stage_name="build")
