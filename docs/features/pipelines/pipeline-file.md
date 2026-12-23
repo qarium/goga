@@ -169,11 +169,8 @@ below have assigned semantics:
 > Authoring `reflect` or `memory_use` in a stage body is rejected with a
 > structural error.
 >
-> The quality gates likewise have no pipeline-file authoring key: they are
-> assembled by the compiler from the workflow `gates` instructions (see
-> [Workflows — Quality gates](workflows.md#quality-gates-gates)).
-> Authoring `gates` or `verify` in a stage body is rejected with a
-> structural error.
+> Author stage completion checks with `gates`. The compiler emits `verify`
+> and rejects it as an input field. [Stage completion gates](#stage-completion-gates)
 >
 > The legacy `agents` key is forbidden in both the header and a stage
 > body — author `roles` instead.
@@ -197,6 +194,7 @@ below have assigned semantics:
 | `skills`      | list of strings  | —                           | Skills the agent must apply at this stage.                                   |
 | `roles`       | list of strings  | autonomous mode when absent | Agent roles assigned to the stage. See [Roles](#roles).                     |
 | `communication` | bool             | false                       | Whether the agent stage pauses and prompts for user input. Pointless on a script stage — a script has no dialogue to pause. Authoring the compiler-output key `interactive` directly is a structural error. |
+| `gates`       | list             | —                           | Ordered completion checks for the stage. [Stage completion gates](#stage-completion-gates) |
 
 ### Script-stage fields
 
@@ -204,6 +202,40 @@ below have assigned semantics:
 |---------------|------------------|-----------------------------|------------------------------------------------------------------------------|
 | `script`      | string or list of strings | —                 | Shell script run as the stage body itself. Mutually exclusive with `prompt` and `skills`. See [Script directives](#script-directives). |
 | `timeout`       | string         | —                           | Timeout for the stage's script action (a duration string, e.g. `30m`). Requires `script` in the same body; the value passes verbatim — a malformed duration fails the stage at run time. See [Script directives](#script-directives). |
+
+### Stage completion gates
+
+Add `gates` inside a stage body in either the phases or stages format. Each
+entry requires a non-blank `name` and exactly one of `script` or `prompt`.
+In the phases format, use the same `gates` field on the list item that
+declares the stage's `name`.
+
+```yaml
+implementation:
+  title: Implement the change
+  prompt: Implement the planned changes.
+  gates:
+    - name: Local checks
+      script:
+        - pytest -q
+        - ruff check .
+    - name: Review
+      prompt: Review the diff for correctness.
+```
+
+- A `script` check takes a non-blank string or a non-empty list of non-blank
+  strings. The compiler joins lists with newlines and emits a one-hour timeout.
+- A `prompt` check takes a non-blank string. It uses the stage's workflow
+  agent override first, then the workflow's global `agent`, then the configured
+  `pipeline.agent`, then `claude`. The compiled check has no timeout field.
+- The pipeline gate schema rejects `agent`, `env`, `timeout`, and other extra
+  keys. Author `gates` only inside stages. Script stages and planning-only
+  stages cannot have completion gates.
+
+The compiler emits pipeline checks in authored order, followed by workflow
+checks in authored order. Duplicate names remain separate checks. An empty
+list adds no checks, and workflow retry settings apply to the combined gate.
+[Workflow quality gates](workflows.md#quality-gates-gates)
 
 ### Body step `title` field
 

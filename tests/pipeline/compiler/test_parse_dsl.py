@@ -767,6 +767,16 @@ class TestParseDslStageGates:
                 "unknown key in stage build.gates[0]: typo; valid keys: name, script, prompt",
                 id="unknown-typo",
             ),
+            pytest.param(
+                "{name: g, script: run, null: ignored}",
+                "unknown key in stage build.gates[0]: None; valid keys: name, script, prompt",
+                id="unknown-null",
+            ),
+            pytest.param(
+                "{null: ignored, name: g, script: run, timeout: 1h}",
+                "unknown key in stage build.gates[0]: None; valid keys: name, script, prompt",
+                id="unknown-null-before-timeout",
+            ),
             pytest.param("{script: run}", "invalid gate name in stage build.gates[0]", id="name-missing"),
             pytest.param("{name: 3, script: run}", "invalid gate name in stage build.gates[0]", id="name-int"),
             pytest.param("{name: '', script: run}", "invalid gate name in stage build.gates[0]", id="name-empty"),
@@ -818,10 +828,11 @@ class TestParseDslStageGates:
     )
     def test_gate_item_grammar_rejected(self, entry_literal: str, expected: str) -> None:
         """Every distinguished item-grammar condition raises with its exact path-shaped message."""
-        text = self._stages_text(f"  gates:\n    - {entry_literal}\n")
+        body = f"  gates:\n    - {entry_literal}\n"
 
-        with pytest.raises(StructuralError, match=re.escape(expected)):
-            parse_dsl(text)
+        for text in (self._stages_text(body), self._phases_text(body)):
+            with pytest.raises(StructuralError, match=re.escape(expected)):
+                parse_dsl(text)
 
     def test_block_literal_script_carried_verbatim(self) -> None:
         """A multi-line block-literal ``script`` payload (one ``str`` with ``\\n``) carries verbatim."""

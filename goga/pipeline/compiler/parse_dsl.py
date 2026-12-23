@@ -459,10 +459,9 @@ def _build_gate_step(stage: str, index: int, entry: Any) -> PipelineGateStep:
     if not isinstance(entry, dict):
         raise StructuralError(f"non-mapping gate step in {path}")
 
-    unknown = next((key for key in entry if key not in _GATE_STEP_KEYS), None)
-
-    if unknown is not None:
-        raise StructuralError(f"unknown key in {path}: {unknown}; valid keys: {', '.join(_GATE_STEP_KEYS)}")
+    for key in entry:
+        if key not in _GATE_STEP_KEYS:
+            raise StructuralError(f"unknown key in {path}: {key}; valid keys: {', '.join(_GATE_STEP_KEYS)}")
 
     name = entry.get("name")
 

@@ -764,18 +764,18 @@ class TestCompileFlowGatesRejections:
         [
             pytest.param(
                 "  verify: make test\n",
-                "verify key is forbidden in stage body; use gates in workflow.stages",
+                "verify key is forbidden in stage body; use gates in workflow.stages or a pipeline stage",
                 id="verify",
             ),
         ],
     )
-    def test_gates_and_verify_keys_forbidden_in_stage_body(
+    def test_verify_key_forbidden_in_pipeline_stage_body(
         self,
         tmp_path: Path,
         stage_body: str,
         message: str,
     ) -> None:
-        """A pipeline-file stage body cannot author the authoring/compiled gate keys."""
+        """A pipeline-file stage body rejects the compiled verify key with authoring guidance."""
         pipeline_text = (
             "name: demo\ndescription: Demo pipeline\n---\nbuild:\n  title: Build\n  prompt: Make\n" + stage_body
         )

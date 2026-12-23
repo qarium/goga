@@ -552,8 +552,8 @@ class TestRunPipelineGateEnvDelivery:
         agent_wrapper = Path(steps[1]["command"])
 
         assert script_wrapper.parent == tmp_path / "goga-gate-env"
-        assert script_wrapper.name == "build-0-tests"
-        assert agent_wrapper.name == "build-1-review"
+        assert script_wrapper.name == "build+0+tests"
+        assert agent_wrapper.name == "build+1+review"
         assert script_wrapper.read_text() == "#!/bin/sh\nexport FOO=bar\npytest -q\n"
         assert agent_wrapper.read_text() == (
             '#!/bin/sh\nexport MODEL=gpt\nexec /home/goga/bin/codex-as-claude.sh "$@"\n'
@@ -616,7 +616,7 @@ class TestRunPipelineGateEnvDelivery:
         assert steps[0]["command"] == "claude"
         review_wrapper = Path(steps[1]["command"])
         assert review_wrapper.parent == tmp_path / "goga-gate-env"
-        assert review_wrapper.name == "build-1-strict-review"
+        assert review_wrapper.name == "build+1+strict-review"
         assert review_wrapper.read_text() == (
             "#!/bin/sh\n"
             "export ANTHROPIC_API_KEY=sk-test\n"
@@ -772,12 +772,12 @@ class TestRunPipelineStageEnvDelivery:
         stage = next(entry for entry in loaded["stages"] if entry["id"] == "build")
 
         assert stage["command"] == str(stage_wrapper_base / "build")
-        assert stage["verify"][0]["run"] == str(tmp_path / "goga-gate-env" / "build-0-tests")
+        assert stage["verify"][0]["run"] == str(tmp_path / "goga-gate-env" / "build+0+tests")
 
         assert (stage_wrapper_base / "build").read_text() == (
             '#!/bin/sh\nexport FOO=bar\nexec /home/goga/bin/codex-as-claude.sh "$@"\n'
         )
-        assert (tmp_path / "goga-gate-env" / "build-0-tests").read_text() == (
+        assert (tmp_path / "goga-gate-env" / "build+0+tests").read_text() == (
             "#!/bin/sh\nexport GATE_KEY=gv\npytest -q\n"
         )
 

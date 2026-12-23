@@ -197,12 +197,13 @@ def _write_owner_only(path: Path, script: str) -> None:
         path: The closure file path.
         script: The rendered sh closure text.
 
-    Creates the file with mode 0o700 (never create-then-chmod, which leaves a
-    umask-defaulted window in which the exported env layer is readable).
+    Creates the file with at most mode 0o700 and sets the exact mode before
+    writing the exported env layer, including when replacing an existing file.
     """
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o700)
 
     with os.fdopen(descriptor, "w") as handle:
+        os.fchmod(handle.fileno(), 0o700)
         handle.write(script)
 
 

@@ -334,10 +334,9 @@ def _reject_authoring_output_keys(body: dict[str, Any]) -> None:  # noqa: C901 �
             workflow memory instructions), ``assistants`` (author the workflow
             stage attachments), ``pre_completion`` (never authored — the
             correction budget is computed from the stage's gate assistants),
-            ``gates``/``verify`` (author the workflow
-            stage gates — ``verify`` is a compiled-only key, never an
-            authoring-side one) — with the message naming the authoring-side
-            field.
+            a raw ``gates`` key (pipeline stage gates are extracted by the
+            parser, and extend-stage gates belong in ``workflow.stages``),
+            or ``verify`` (compiled from pipeline and workflow gates).
     """
     if "agents" in body:
         raise StructuralError("agents key is forbidden in stage body; use roles")
@@ -369,7 +368,7 @@ def _reject_authoring_output_keys(body: dict[str, Any]) -> None:  # noqa: C901 �
         raise StructuralError("gates key is forbidden in stage body; use gates in workflow.stages")
 
     if "verify" in body:
-        raise StructuralError("verify key is forbidden in stage body; use gates in workflow.stages")
+        raise StructuralError("verify key is forbidden in stage body; use gates in workflow.stages or a pipeline stage")
 
 
 def _validate_trigger(body: dict[str, Any]) -> str | None:
@@ -676,10 +675,8 @@ def _canonical_fields(  # noqa: PLR0913, PLR0917 — the six companion parameter
             workflow stage attachments; ``assistants`` is output-only. Or if
             ``body`` carries an authoring ``pre_completion`` key — the
             correction budget is computed from the stage's gate assistants,
-            never authored. Or if
-            ``body`` carries an authoring ``gates`` key or a raw ``verify`` key
-            — stage gates are authored ONLY through the workflow stage gates;
-            ``verify`` is a compiled-only key. Or if ``body`` carries a
+            never authored. Or if an extend body carries ``gates`` or any
+            body carries the compiled-only ``verify`` key. Or if ``body`` carries a
             ``trigger`` value outside the
             closed set ``on_success``/``manual`` (a ``None`` value counts as
             absent). Or if
@@ -1817,7 +1814,7 @@ def _verify_step_from_pipeline(
     if step.script is not None:
         return FlowVerifyStep(name=step.name, run=step.script, timeout="1h")
 
-    agent = next((value for value in (stage_agent, global_agent, _BARE_VERIFY_AGENT) if value is not None), None)
+    agent = next((value for value in (stage_agent, global_agent) if value is not None), _BARE_VERIFY_AGENT)
 
     return FlowVerifyStep(
         name=step.name,
@@ -2738,10 +2735,9 @@ def compile_flow(  # noqa: PLR0913, PLR0917 — the six public parameters are th
             keys are authored through the workflow memory instructions), on
             a raw ``assistants`` key surviving into a reconstructed body (the
             pipeline-file declarations are extracted at parse time and the
-            embedded extend bodies may not author the key), on an
-            authoring ``gates`` key or a raw ``verify`` key in a stage body
-            (stage gates are authored through the workflow stage gates;
-            ``verify`` is a compiled-only key), on a
+            embedded extend bodies may not author the key), on ``gates``
+            in an extend body or the compiled-only ``verify`` key in any
+            stage body, on a
             ``trigger`` value outside ``on_success``/``manual``, on any
             attachment check of step 4.10 (a duplicate assistant name in the
             one global namespace — the catalog, the inline declarations, and

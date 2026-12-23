@@ -175,7 +175,7 @@ class TestClosureGeneration:
 
         apply_gate_env_wrappers(stages, workflow, flow_path)
 
-        wrapper = wrapper_base / "build-0-tests"
+        wrapper = wrapper_base / "build+0+tests"
         assert wrapper.read_text() == "#!/bin/sh\nexport FOO=bar\nexport BAZ='qu x'\npytest -q\n"
         assert stat.S_IMODE(wrapper.stat().st_mode) == 0o700
 
@@ -199,7 +199,7 @@ class TestClosureGeneration:
 
         apply_gate_env_wrappers(stages, workflow, flow_path)
 
-        wrapper = wrapper_base / "build-0-review"
+        wrapper = wrapper_base / "build+0+review"
         assert wrapper.read_text() == '#!/bin/sh\nexport MODEL=gpt\nexec /home/goga/bin/codex-as-claude.sh "$@"\n'
 
     def test_wrapper_name_sanitized_for_unsafe_step_name(
@@ -288,7 +288,7 @@ class TestClosureGeneration:
         ):
             result = apply_gate_env_wrappers(stages, workflow, flow_path)
 
-        wrapper = wrapper_base / "build-0-review"
+        wrapper = wrapper_base / "build+0+review"
         assert wrapper.read_text() == (
             "#!/bin/sh\n"
             "export ANTHROPIC_API_KEY=sk-test\n"
@@ -326,7 +326,7 @@ class TestClosureGeneration:
         ):
             apply_gate_env_wrappers(stages, workflow, flow_path)
 
-        wrapper = wrapper_base / "build-0-review"
+        wrapper = wrapper_base / "build+0+review"
         assert wrapper.read_text() == (
             "#!/bin/sh\n"
             "export ANTHROPIC_API_KEY=sk-test\n"
@@ -360,7 +360,7 @@ class TestClosureGeneration:
         with mock.patch.dict(os.environ, {}, clear=True):
             apply_gate_env_wrappers(stages, workflow, flow_path)
 
-        wrapper = wrapper_base / "build-0-review"
+        wrapper = wrapper_base / "build+0+review"
         assert wrapper.read_text() == '#!/bin/sh\nexport MODEL=opus\nexec /home/goga/bin/claude-as-claude.sh "$@"\n'
 
     def test_non_claude_agent_step_closure_never_captures_credentials(
@@ -391,7 +391,7 @@ class TestClosureGeneration:
         ):
             apply_gate_env_wrappers(stages, workflow, flow_path)
 
-        wrapper = wrapper_base / "build-0-review"
+        wrapper = wrapper_base / "build+0+review"
         assert wrapper.read_text() == '#!/bin/sh\nexport MODEL=gpt\nexec /home/goga/bin/codex-as-claude.sh "$@"\n'
 
 
@@ -429,13 +429,13 @@ class TestVerifyStepPatch:
         assert len(diff) == 2
         assert diff[0] == "-    run: pytest -q"
         assert diff[1].startswith("+    run: ")
-        assert diff[1].endswith("/build-0-tests")
+        assert diff[1].endswith("/build+0+tests")
 
         document = yaml.safe_load(patched)
         steps = document["stages"][0]["verify"]
 
         assert [step["name"] for step in steps] == ["tests", "plain"]
-        assert steps[0]["run"] == str(wrapper_base / "build-0-tests")
+        assert steps[0]["run"] == str(wrapper_base / "build+0+tests")
         assert steps[0]["timeout"] == "1h"
         assert steps[1]["run"] == "echo ok"
 
@@ -470,7 +470,7 @@ class TestVerifyStepPatch:
         document = yaml.safe_load(patched)
         step = document["stages"][0]["verify"][0]
 
-        assert step["command"] == str(wrapper_base / "build-0-review")
+        assert step["command"] == str(wrapper_base / "build+0+review")
         assert step["prompt"] == "Review the diff.\nrun: never captures this line\n"
 
     def test_multiline_script_value_replaced_whole(
@@ -499,7 +499,7 @@ class TestVerifyStepPatch:
         document = yaml.safe_load(flow_path.read_text())
         step = document["stages"][0]["verify"][0]
 
-        assert step["run"] == str(wrapper_base / "build-0-build-all")
+        assert step["run"] == str(wrapper_base / "build+0+build-all")
         assert step["timeout"] == "30m"
         assert "make check" not in flow_path.read_text()
 
@@ -528,7 +528,7 @@ class TestVerifyStepPatch:
         gate = document["stages"][0]["verify"]
 
         assert gate["max_failures"] == 2
-        assert gate["steps"][0]["run"] == str(wrapper_base / "build-0-tests")
+        assert gate["steps"][0]["run"] == str(wrapper_base / "build+0+tests")
 
     def test_verify_before_depends_on_tail_patches_cleanly(
         self,
@@ -553,7 +553,7 @@ class TestVerifyStepPatch:
         ship = next(stage for stage in document["stages"] if stage["id"] == "ship")
 
         assert ship["depends_on"] == ["build"]
-        assert ship["verify"][0]["run"] == str(wrapper_base / "ship-0-audit")
+        assert ship["verify"][0]["run"] == str(wrapper_base / "ship+0+audit")
 
     def test_loop_expanded_copies_each_claimed_with_own_wrapper(
         self,
@@ -578,8 +578,8 @@ class TestVerifyStepPatch:
         document = yaml.safe_load(flow_path.read_text())
         by_id = {stage["id"]: stage for stage in document["stages"]}
 
-        assert by_id["worker-1"]["verify"][0]["run"] == str(wrapper_base / "worker-1-0-tests")
-        assert by_id["worker-2"]["verify"][0]["run"] == str(wrapper_base / "worker-2-0-tests")
+        assert by_id["worker-1"]["verify"][0]["run"] == str(wrapper_base / "worker-1+0+tests")
+        assert by_id["worker-2"]["verify"][0]["run"] == str(wrapper_base / "worker-2+0+tests")
 
         closures = {
             Path(step.run).read_text()
@@ -625,7 +625,7 @@ class TestInMemoryRebuild:
         gate = result_by_id["build"].fields["verify"]
 
         assert isinstance(gate, FlowVerify)
-        assert gate.steps[0] == FlowVerifyStep(name="tests", run=str(wrapper_base / "build-0-tests"), timeout="1h")
+        assert gate.steps[0] == FlowVerifyStep(name="tests", run=str(wrapper_base / "build+0+tests"), timeout="1h")
         assert original_by_id["build"].fields["verify"].steps[0].run == "pytest"
 
     def test_container_settings_carried_onto_the_rebuilt_gate(
@@ -774,8 +774,8 @@ class TestSourceBoundaryDelivery:
 
         assert rebuilt[0] is gate.steps[0]
         assert rebuilt[1] is gate.steps[1]
-        assert rebuilt[2].run == str(wrapper_base / "build-1-checks")
-        assert rebuilt[3].command == str(wrapper_base / "build-2-checks")
+        assert rebuilt[2].run == str(wrapper_base / "build+1+checks")
+        assert rebuilt[3].command == str(wrapper_base / "build+2+checks")
         assert rebuilt[3].prompt == "Review"
         assert (rebuilt_gate.pipeline_step_count, rebuilt_gate.workflow_stage_name) == (1, "build")
 
@@ -784,23 +784,23 @@ class TestSourceBoundaryDelivery:
 
         assert serialized[0]["run"] == "make check"
         assert serialized[1]["run"] == "make lint"
-        assert serialized[2]["run"] == str(wrapper_base / "build-1-checks")
-        assert serialized[3]["command"] == str(wrapper_base / "build-2-checks")
+        assert serialized[2]["run"] == str(wrapper_base / "build+1+checks")
+        assert serialized[3]["command"] == str(wrapper_base / "build+2+checks")
 
-        script_closure = (wrapper_base / "build-1-checks").read_text()
+        script_closure = (wrapper_base / "build+1+checks").read_text()
 
         assert "export A=1" in script_closure
         assert "make verify" in script_closure
 
-        ai_closure = (wrapper_base / "build-2-checks").read_text()
+        ai_closure = (wrapper_base / "build+2+checks").read_text()
 
         assert ai_closure == (
             '#!/bin/sh\nexport ANTHROPIC_API_KEY=sk-fixture\nexport B=2\nexec /home/goga/bin/claude-as-claude.sh "$@"\n'
         )
         assert ai_closure.index("export ANTHROPIC_API_KEY=") < ai_closure.index("export B=2")
 
-        assert stat.S_IMODE((wrapper_base / "build-1-checks").stat().st_mode) == 0o700
-        assert stat.S_IMODE((wrapper_base / "build-2-checks").stat().st_mode) == 0o700
+        assert stat.S_IMODE((wrapper_base / "build+1+checks").stat().st_mode) == 0o700
+        assert stat.S_IMODE((wrapper_base / "build+2+checks").stat().st_mode) == 0o700
         assert stat.S_IMODE(wrapper_base.stat().st_mode) == 0o700
 
     def test_gate_env_missing_target_fails_before_any_write(
@@ -872,6 +872,26 @@ class TestSourceBoundaryDelivery:
         assert flow_path.read_bytes() == before
         assert not wrapper_base.exists()
 
+    def test_negative_prefix_fails_before_any_write(self, tmp_path: Path, wrapper_base: Path) -> None:
+        """A negative pipeline prefix cannot address the verify list from the end."""
+        gate = FlowVerify(
+            steps=[FlowVerifyStep(name="checks", run="echo check", timeout="1h")],
+            pipeline_step_count=-1,
+            workflow_stage_name="build",
+        )
+        stages, workflow, flow_path = _deliver(
+            tmp_path,
+            {"build": gate},
+            "stages:\n  build:\n    gates:\n      - {name: checks, script: echo check, env: {A: '1'}}\n",
+        )
+        before = flow_path.read_bytes()
+
+        with pytest.raises(ValueError, match=r"stage build gate env has a negative pipeline step count"):
+            apply_gate_env_wrappers(stages, workflow, flow_path)
+
+        assert flow_path.read_bytes() == before
+        assert not wrapper_base.exists()
+
     def test_pipeline_only_gate_no_env_claim_no_flow_touch(
         self,
         tmp_path: Path,
@@ -932,8 +952,8 @@ class TestSourceBoundaryDelivery:
         by_id = {stage["id"]: stage for stage in document["stages"]}
 
         assert by_id["build-2"]["verify"][0]["run"] == "make check"
-        assert by_id["build"]["verify"][0]["run"] == str(wrapper_base / "build-0-wf")
-        assert [path.name for path in sorted(wrapper_base.iterdir())] == ["build-0-wf"]
+        assert by_id["build"]["verify"][0]["run"] == str(wrapper_base / "build+0+wf")
+        assert [path.name for path in sorted(wrapper_base.iterdir())] == ["build+0+wf"]
 
     def test_zero_prefix_keeps_legacy_selection_for_direct_callers(
         self,
@@ -1026,12 +1046,37 @@ class TestSourceBoundaryDelivery:
         ]
 
         assert rebuilt_gate.steps[0] is gate.steps[0]
-        assert rebuilt_gate.steps[1].run == str(wrapper_base / "build-0-wf")
-        assert (wrapper_base / "build-0-wf").exists()
+        assert rebuilt_gate.steps[1].run == str(wrapper_base / "build+0+wf")
+        assert (wrapper_base / "build+0+wf").exists()
 
 
 class TestCompileDeliveryOwnership:
     """The compile-to-delivery chain — the recorded boundary drives claims through a REAL compile."""
+
+    def test_hyphenated_stage_and_gate_names_get_distinct_closures(self, tmp_path: Path, wrapper_base: Path) -> None:
+        """Stage and step names with hyphens cannot cause closures to share a file."""
+        stages, workflow, flow_path = _compile_pipeline(
+            tmp_path,
+            "name: Deploy\ndescription: d\n---\nbuild: {title: Build}\nbuild-0: {title: Rebuild}\n",
+            "stages:\n"
+            "  build:\n"
+            "    gates:\n"
+            "      - {name: 0-check, script: echo first, env: {FIXTURE: first}}\n"
+            "  build-0:\n"
+            "    gates:\n"
+            "      - {name: check, script: echo second, env: {FIXTURE: second}}\n",
+        )
+
+        rebuilt = apply_gate_env_wrappers(stages, workflow, flow_path)
+
+        paths = [Path(stage.fields["verify"].steps[0].run) for stage in rebuilt]
+        assert set(wrapper_base.iterdir()) == set(paths)
+        assert paths[0] != paths[1]
+        assert paths[0].read_text() == "#!/bin/sh\nexport FIXTURE=first\necho first\n"
+        assert paths[1].read_text() == "#!/bin/sh\nexport FIXTURE=second\necho second\n"
+        by_id = {stage["id"]: stage for stage in yaml.safe_load(flow_path.read_text())["stages"]}
+        assert by_id["build"]["verify"][0]["run"] == str(paths[0])
+        assert by_id["build-0"]["verify"][0]["run"] == str(paths[1])
 
     def test_workflow_only_stage_resembling_loop_copy_keeps_own_check(
         self,
@@ -1060,15 +1105,15 @@ class TestCompileDeliveryOwnership:
 
         result = apply_gate_env_wrappers(stages, workflow, flow_path)
 
-        assert result[0].fields["verify"].steps[0].run == str(wrapper_base / "build-0-lint")
-        assert [path.name for path in sorted(wrapper_base.iterdir())] == ["build-0-lint"]
+        assert result[0].fields["verify"].steps[0].run == str(wrapper_base / "build+0+lint")
+        assert [path.name for path in sorted(wrapper_base.iterdir())] == ["build+0+lint"]
         assert result[1] is stages[1]
 
         document = yaml.safe_load(flow_path.read_text())
         by_id = {stage["id"]: stage for stage in document["stages"]}
 
         assert by_id["build-2"]["verify"][0]["run"] == "make test"
-        assert by_id["build"]["verify"][0]["run"] == str(wrapper_base / "build-0-lint")
+        assert by_id["build"]["verify"][0]["run"] == str(wrapper_base / "build+0+lint")
 
     def test_mixed_gate_lifecycle_patches_suffix_and_readdresses_on_second_pass(
         self,
@@ -1097,7 +1142,7 @@ class TestCompileDeliveryOwnership:
 
         first = apply_gate_env_wrappers(stages, workflow, flow_path)
         rebuilt = first[0].fields["verify"]
-        wrapper = str(wrapper_base / "build-0-wf")
+        wrapper = str(wrapper_base / "build+0+wf")
 
         assert rebuilt.steps[0] is gate.steps[0]
         assert rebuilt.steps[1].run == wrapper
@@ -1110,13 +1155,16 @@ class TestCompileDeliveryOwnership:
         assert serialized["steps"][0]["run"] == "make check"
         assert serialized["steps"][1]["run"] == wrapper
 
-        closure = (wrapper_base / "build-0-wf").read_text()
+        wrapper_path = Path(wrapper)
+        closure = wrapper_path.read_text()
 
         assert "export A=1" in closure
         assert "make verify" in closure
 
+        wrapper_path.chmod(0o755)
         second = apply_gate_env_wrappers(first, workflow, flow_path)
 
+        assert stat.S_IMODE(wrapper_path.stat().st_mode) == 0o700
         assert second[0].fields["verify"].steps[1].run == wrapper
         assert (second[0].fields["verify"].pipeline_step_count, second[0].fields["verify"].workflow_stage_name) == (
             1,
@@ -1162,19 +1210,19 @@ class TestCompileDeliveryOwnership:
 
         assert result[1].depends_on == ["build-1"]
 
-        for stage, wrapper_name in zip(result, ["build-1-0-wf", "build-2-0-wf"], strict=True):
+        for stage, wrapper_name in zip(result, ["build-1+0+wf", "build-2+0+wf"], strict=True):
             rebuilt = stage.fields["verify"]
 
             assert rebuilt.steps[0].run == "make check"
             assert rebuilt.steps[1].run == str(wrapper_base / wrapper_name)
             assert (rebuilt.pipeline_step_count, rebuilt.workflow_stage_name) == (1, "build")
 
-        assert [path.name for path in sorted(wrapper_base.iterdir())] == ["build-1-0-wf", "build-2-0-wf"]
+        assert [path.name for path in sorted(wrapper_base.iterdir())] == ["build-1+0+wf", "build-2+0+wf"]
 
         document = yaml.safe_load(flow_path.read_text())
         by_id = {stage["id"]: stage for stage in document["stages"]}
 
         assert by_id["build-1"]["verify"][0]["run"] == "make check"
-        assert by_id["build-1"]["verify"][1]["run"] == str(wrapper_base / "build-1-0-wf")
+        assert by_id["build-1"]["verify"][1]["run"] == str(wrapper_base / "build-1+0+wf")
         assert by_id["build-2"]["verify"][0]["run"] == "make check"
-        assert by_id["build-2"]["verify"][1]["run"] == str(wrapper_base / "build-2-0-wf")
+        assert by_id["build-2"]["verify"][1]["run"] == str(wrapper_base / "build-2+0+wf")

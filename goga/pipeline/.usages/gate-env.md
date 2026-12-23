@@ -91,9 +91,9 @@ Layering and hygiene:
 
 Wrappers are generated per run in a container-local temp directory
 (`/tmp/goga-gate-env`, owner-only) and never touch the project directory.
-The file name composes the stage id, the step index, and the step name — the
-index guarantees uniqueness (step names are not unique-checked). Loop-expanded
-copies of a gated stage each receive their own wrapper with the same values.
+The file name separates the encoded stage id, authored workflow step index,
+and safe step name with `+`. The stage id and index identify the check even
+when labels repeat. Loop-expanded copies each receive their own wrapper.
 
 ## What stays identical
 

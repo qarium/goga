@@ -11,6 +11,7 @@ import os
 import re
 import shlex
 from pathlib import Path
+from urllib.parse import quote
 
 from ..agents import resolve_wrapper_path
 from .compiler import FlowStage, FlowVerify, FlowVerifyStep
@@ -69,34 +70,28 @@ def _line_indent(line: str) -> int:
     return len(line) - len(line.lstrip(" "))
 
 
-def _legacy_gate_claims(
+def _legacy_gate_owner(
     stage_id: str,
-    prefix: int,
-    env_entries: list[tuple[str, WorkflowStage]],
-) -> tuple[WorkflowStage, int] | None:
+    env_entries: dict[str, WorkflowStage],
+) -> WorkflowStage | None:
     """Resolve the boundary-free legacy claim of one compiled stage id.
 
     Args:
         stage_id: The compiled stage id — the claim target.
-        prefix: The gate's recorded pipeline prefix (always ``0`` on this
-            path — the boundary-free constructor default).
-        env_entries: The env-declaring workflow stages — the (name, stage)
-            pairs of the delivery.
+        env_entries: The env-declaring workflow stages, keyed by name.
 
     Returns:
-        The (workflow stage, prefix) claim, or ``None`` when no entry
-        matches. The exact id matches first (across every workflow name —
-        exact beats suffix), then the ``<name>-<digits>`` loop-expansion
+        The claiming workflow stage, or ``None`` when no entry matches.
+        An exact id match takes precedence over the ``<name>-<digits>`` loop-expansion
         suffix of a workflow stage name — the same resolution
         :func:`apply_stage_env_wrappers` applies to the per-stage env.
     """
-    for name, wstage in env_entries:
-        if stage_id == name:
-            return wstage, prefix
+    if stage_id in env_entries:
+        return env_entries[stage_id]
 
-    for name, wstage in env_entries:
+    for name, wstage in env_entries.items():
         if re.fullmatch(rf"{re.escape(name)}-\d+", stage_id):
-            return wstage, prefix
+            return wstage
 
     return None
 
@@ -128,7 +123,7 @@ def _select_gate_claims(
     def _claims_gates(wstage: WorkflowStage) -> bool:
         return wstage.gates is not None and any(step.env is not None for step in wstage.gates)
 
-    env_entries = [(name, stage) for name, stage in workflow.stages.items() if _claims_gates(stage)]
+    env_entries = {name: stage for name, stage in workflow.stages.items() if _claims_gates(stage)}
     claims: dict[str, tuple[WorkflowStage, int]] = {}
 
     for stage in stages:
@@ -142,15 +137,14 @@ def _select_gate_claims(
         recorded = verify.workflow_stage_name
 
         if recorded is not None:
-            wstage = workflow.stages.get(recorded)
-
-            if wstage is not None and _claims_gates(wstage):
-                claims[stage.id] = (wstage, prefix)
+            wstage = env_entries.get(recorded)
         elif prefix == 0:
-            claim = _legacy_gate_claims(stage.id, prefix, env_entries)
+            wstage = _legacy_gate_owner(stage.id, env_entries)
+        else:
+            continue
 
-            if claim is not None:
-                claims[stage.id] = claim
+        if wstage is not None:
+            claims[stage.id] = (wstage, prefix)
 
     return claims
 
@@ -481,17 +475,20 @@ def _plan_gate_closures(
         are not unique-checked).
 
     Raises:
-        ValueError: When a planned compiled index addresses no in-memory
-            verify step (the workflow gates and the compiled gate disagree —
-            an internal invariant breach). Raised BEFORE any directory or
-            file is created.
+        ValueError: When a prefix is negative or a compiled index addresses
+            no in-memory verify step. Validation runs before any directory
+            or file is created.
     """
     gates_by_id = {stage.id: stage.fields.get("verify") for stage in stages}
     plans: dict[str, dict[int, tuple[int, WorkflowGateStep, Path]]] = {}
 
     for stage_id, (wstage, prefix) in claims.items():
+        if prefix < 0:
+            raise ValueError(f"stage {stage_id} gate env has a negative pipeline step count")
+
         verify = gates_by_id[stage_id]
         planned: dict[int, tuple[int, WorkflowGateStep, Path]] = {}
+        stage_key = quote(stage_id, safe="")
 
         for authored_index, step in enumerate(wstage.gates):
             if step.env is None:
@@ -504,11 +501,9 @@ def _plan_gate_closures(
                     f"stage {stage_id} gate env addresses verify step {compiled_index} the compiled gate does not carry"
                 )
 
-            planned[compiled_index] = (
-                authored_index,
-                step,
-                base / _wrapper_file_name(f"{stage_id}-{authored_index}-{step.name}"),
-            )
+            # The encoded stage id and safe step name cannot contain the separator.
+            wrapper_name = f"{stage_key}+{authored_index}+{_wrapper_file_name(step.name)}"
+            planned[compiled_index] = (authored_index, step, base / wrapper_name)
 
         plans[stage_id] = planned
 
@@ -521,10 +516,9 @@ def _write_step_closures(base: Path, plans: dict[str, dict[int, tuple[int, Workf
     Args:
         base: The container-local closure base directory (created owner-only).
         plans: The stage-id → (compiled index → (authored index, authored
-            step, wrapper path)) map planned by :func:`_plan_gate_closures` —
-            every address has already validated against the in-memory gate
-            and the serialized flow text, so no write here can orphan a
-            closure.
+            step, wrapper path)) map planned by :func:`_plan_gate_closures`.
+            The caller has already validated each address against the
+            in-memory gate and the serialized flow text.
 
     One owner-only closure per planned step: the authored env exported
     verbatim (a ``claude`` AI step re-injecting the captured credential pair
@@ -566,9 +560,8 @@ def apply_gate_env_wrappers(
     the ALREADY WRITTEN flow-file is patched to point at the wrapper at its
     COMPILED index — the pipeline prefix length plus the authored workflow
     index. With no claims the input list returns unchanged and the flow-file
-    is neither read nor written (the env-free invariant). Every address and
-    patch target validates in memory BEFORE any closure or flow write, so a
-    failure never leaves a partial wrapper set behind.
+    is neither read nor written (the env-free invariant). Address and patch
+    validation finish in memory before any closure or flow write.
 
     Args:
         stages: The compiled flow stages.
@@ -586,9 +579,9 @@ def apply_gate_env_wrappers(
     Raises:
         ValueError: When a claimed step's env key is not a legal environment
             variable name (naming the stage, the step, and the key), when a
-            planned compiled index addresses no in-memory verify step, or
-            when a planned address matches no verify step entry in the
-            flow-file — all raised before any wrapper file is written.
+            prefix is negative, or when a planned address has no matching
+            verify step in memory or in the flow-file. These checks run
+            before any wrapper file is written.
     """
     if workflow is None:
         return stages
