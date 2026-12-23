@@ -9,6 +9,7 @@ the ``BodyFormat`` enum.
 
 from __future__ import annotations
 
+import dataclasses
 import inspect
 
 import pytest
@@ -132,45 +133,91 @@ class TestDataModelsContract:
         ]
 
     def test_phase_step_signature_matches_contract(self) -> None:
-        """PhaseStep carries the trailing ``assistants`` field defaulting to ``None``.
+        """PhaseStep carries the trailing ``assistants`` and ``gates`` fields defaulting to ``None``.
 
-        The annotation pins the typed map of pipeline declarations; the
-        verbatim ``body`` excludes the extracted key.
+        The assistants annotation pins the typed map of pipeline
+        declarations; the gates annotation pins the typed list of stage
+        completion checks; the verbatim ``body`` excludes both extracted
+        keys.
         """
         parameters = list(inspect.signature(PhaseStep).parameters.values())
 
-        assert [parameter.name for parameter in parameters] == ["name", "title", "body", "assistants"]
+        assert [parameter.name for parameter in parameters] == ["name", "title", "body", "assistants", "gates"]
         assert parameters[-1].default is None
-        assert parameters[-1].annotation == "dict[str, PipelineAssistant] | None"
+        assert parameters[-1].annotation == "list[PipelineGateStep] | None"
+        assert parameters[-2].default is None
+        assert parameters[-2].annotation == "dict[str, PipelineAssistant] | None"
 
     def test_stage_step_signature_matches_contract(self) -> None:
-        """StageStep carries the trailing ``assistants`` field defaulting to ``None``.
+        """StageStep carries the trailing ``assistants`` and ``gates`` fields defaulting to ``None``.
 
-        The annotation pins the typed map of pipeline declarations; the
-        verbatim ``body`` excludes the extracted key.
+        The assistants annotation pins the typed map of pipeline
+        declarations; the gates annotation pins the typed list of stage
+        completion checks; the verbatim ``body`` excludes both extracted
+        keys.
         """
         parameters = list(inspect.signature(StageStep).parameters.values())
 
-        assert [parameter.name for parameter in parameters] == ["name", "title", "depends_on", "body", "assistants"]
+        assert [parameter.name for parameter in parameters] == [
+            "name",
+            "title",
+            "depends_on",
+            "body",
+            "assistants",
+            "gates",
+        ]
         assert parameters[-1].default is None
-        assert parameters[-1].annotation == "dict[str, PipelineAssistant] | None"
+        assert parameters[-1].annotation == "list[PipelineGateStep] | None"
+        assert parameters[-2].default is None
+        assert parameters[-2].annotation == "dict[str, PipelineAssistant] | None"
+
+    def test_step_models_field_order_gates_last(self) -> None:
+        """dataclasses.fields order ends with gates on both step models."""
+        assert [field.name for field in dataclasses.fields(PhaseStep)] == [
+            "name",
+            "title",
+            "body",
+            "assistants",
+            "gates",
+        ]
+        assert [field.name for field in dataclasses.fields(StageStep)] == [
+            "name",
+            "title",
+            "depends_on",
+            "body",
+            "assistants",
+            "gates",
+        ]
 
     def test_phase_step_constructible_kw_only(self) -> None:
-        """PhaseStep accepts name, title and the verbatim body dict."""
-        step = PhaseStep(name="propose", title="Propose a design", body={"prompt": "draft"})
+        """PhaseStep accepts name, title, the verbatim body dict and typed gates."""
+        step = PhaseStep(
+            name="propose",
+            title="Propose a design",
+            body={"prompt": "draft"},
+            gates=[PipelineGateStep(name="g", script="true")],
+        )
 
         assert step.name == "propose"
         assert step.title == "Propose a design"
         assert step.body == {"prompt": "draft"}
+        assert step.gates == [PipelineGateStep(name="g", script="true")]
 
     def test_stage_step_constructible_kw_only(self) -> None:
-        """StageStep accepts name, title, depends_on and the verbatim body dict."""
-        step = StageStep(name="propose", title="Propose", depends_on=None, body={"prompt": "draft"})
+        """StageStep accepts name, title, depends_on, the verbatim body dict and typed gates."""
+        step = StageStep(
+            name="propose",
+            title="Propose",
+            depends_on=None,
+            body={"prompt": "draft"},
+            gates=[PipelineGateStep(name="g", script="true")],
+        )
 
         assert step.name == "propose"
         assert step.title == "Propose"
         assert step.depends_on is None
         assert step.body == {"prompt": "draft"}
+        assert step.gates == [PipelineGateStep(name="g", script="true")]
 
     def test_phases_body_constructible_kw_only(self) -> None:
         """PhasesBody wraps the ordered list of PhaseStep items."""
@@ -379,6 +426,37 @@ class TestDataModelsLogic:
         carrying = StageStep(name="a", title="b", depends_on=None, body={}, assistants={"watcher": declaration})
 
         assert carrying.assistants == {"watcher": declaration}
+
+    def test_step_gates_field_defaults_none_and_carries_authored_list(self) -> None:
+        """The typed gates field defaults to None and carries an authored list in authored order.
+
+        Default construction leaves ``gates is None`` on both models — every
+        existing construction site (including the compiler's extend-step
+        constructors and loop copies) stays valid without edits (additive
+        law). An authored empty list is a value, distinct from absence.
+        """
+        gate = PipelineGateStep(name="g", script="true")
+        phase = PhaseStep(name="a", title="b", body={})
+        stage = StageStep(name="a", title="b", depends_on=None, body={})
+
+        assert phase.gates is None
+        assert stage.gates is None
+
+        authored = [
+            PipelineGateStep(name="first", script="make check"),
+            PipelineGateStep(name="second", prompt="Review."),
+        ]
+        carrying_phase = PhaseStep(name="a", title="b", body={}, gates=authored)
+        carrying_stage = StageStep(name="a", title="b", depends_on=None, body={}, gates=[gate])
+
+        assert carrying_phase.gates == authored
+        assert carrying_phase.gates is not None
+        assert [g.name for g in carrying_phase.gates] == ["first", "second"]
+        assert carrying_stage.gates == [gate]
+
+        empty = PhaseStep(name="a", title="b", body={}, gates=[])
+
+        assert empty.gates == []
 
     def test_stage_step_tristate_none_vs_empty_distinct(self) -> None:
         """depends_on None and [] are distinct explicit values, preserved on construction."""

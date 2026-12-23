@@ -693,17 +693,17 @@ changed entities `PhaseStep` (`phase_step.py`) and `StageStep`
 
 **CRITICAL: `CODEMANIFEST` files — read-only contract definitions. Do NOT modify them. If implementation does not match the contract, fix the implementation — never fix the contract.**
 
-- [ ] **Declaration**: declare Task 2 (step-model gates threading) being executed
-- [ ] **Contract tests**: extend `tests/pipeline/compiler/test_data_models.py` — `test_phase_step_signature_matches_contract` / `test_stage_step_signature_matches_contract` gain the trailing `gates: list[PipelineGateStep] | None = None` parameter (after `assistants`); `test_phase_step_constructible_kw_only` / `test_stage_step_constructible_kw_only` construct instances carrying `gates=[PipelineGateStep(name="g", script="true")]`; the `dataclasses.fields` order pin gains `gates` last — expected to fail at this stage
-- [ ] **Code**: `goga/pipeline/compiler/phase_step.py` — trailing field `gates: list[PipelineGateStep] | None = None` after `assistants` (relative import of the type per convention); the docstring field description gains the gates paragraph (authored order; `None` when absent or authored empty; extracted from the verbatim body at parse; extend-stages constructed by the compiler carry `gates=None`)
-- [ ] **Code**: `goga/pipeline/compiler/stage_step.py` — same trailing field after `assistants`; the docstring notes an extend-stage constructed by the compiler receives `gates=None` — its own checks remain available only through its same-named effective workflow stage entry
-- [ ] **REPL checkpoint**: in the REPL, build `PhaseStep(name="build", title="Build", body={}, gates=[PipelineGateStep(name="base", script="make check")])` and `StageStep(name="build", title="Build", depends_on=None, body={}, gates=None)`; observe `[f.name for f in fields(...)]` ending in `gates`
-- [ ] **Interface verification**: `.venv/bin/python -m pytest tests/pipeline/compiler/test_data_models.py -v` — all pass
-- [ ] **Logic tests**: default construction leaves `gates is None` on both models (every existing construction site — including the extend-step constructors and `_make_expanded_copy` until Task 5 — stays valid without edits; additive law)
-- [ ] **Debugging**: `.venv/bin/python -m pytest tests/pipeline/compiler -x` — fix implementation code until all tests pass (do NOT fix test code)
-- [ ] **Contract re-verification**: both models keep their declared API; the body exclusion description (name/title/assistants/gates) matches the docstring; every existing construction site is valid (additive default)
-- [ ] **Lint**: `.venv/bin/python -m ruff check goga/ tests/` + `.venv/bin/python -m ruff format --check goga/pipeline/compiler/phase_step.py goga/pipeline/compiler/stage_step.py tests/pipeline/compiler/test_data_models.py` — fix formatting if necessary
-- [ ] **Completion**: mark checkboxes complete
+- [x] **Declaration**: declare Task 2 (step-model gates threading) being executed
+- [x] **Contract tests**: extend `tests/pipeline/compiler/test_data_models.py` — `test_phase_step_signature_matches_contract` / `test_stage_step_signature_matches_contract` gain the trailing `gates: list[PipelineGateStep] | None = None` parameter (after `assistants`); `test_phase_step_constructible_kw_only` / `test_stage_step_constructible_kw_only` construct instances carrying `gates=[PipelineGateStep(name="g", script="true")]`; the `dataclasses.fields` order pin gains `gates` last — expected to fail at this stage
+- [x] **Code**: `goga/pipeline/compiler/phase_step.py` — trailing field `gates: list[PipelineGateStep] | None = None` after `assistants` (relative import of the type per convention); the docstring field description gains the gates paragraph (authored order; `None` when absent or authored empty; extracted from the verbatim body at parse; extend-stages constructed by the compiler carry `gates=None`)
+- [x] **Code**: `goga/pipeline/compiler/stage_step.py` — same trailing field after `assistants`; the docstring notes an extend-stage constructed by the compiler receives `gates=None` — its own checks remain available only through its same-named effective workflow stage entry
+- [x] **REPL checkpoint**: in the REPL, build `PhaseStep(name="build", title="Build", body={}, gates=[PipelineGateStep(name="base", script="make check")])` and `StageStep(name="build", title="Build", depends_on=None, body={}, gates=None)`; observe `[f.name for f in fields(...)]` ending in `gates`
+- [x] **Interface verification**: `.venv/bin/python -m pytest tests/pipeline/compiler/test_data_models.py -v` — all pass
+- [x] **Logic tests**: default construction leaves `gates is None` on both models (every existing construction site — including the extend-step constructors and `_make_expanded_copy` until Task 5 — stays valid without edits; additive law)
+- [x] **Debugging**: `.venv/bin/python -m pytest tests/pipeline/compiler -x` — fix implementation code until all tests pass (do NOT fix test code)
+- [x] **Contract re-verification**: both models keep their declared API; the body exclusion description (name/title/assistants/gates) matches the docstring; every existing construction site is valid (additive default)
+- [x] **Lint**: `.venv/bin/python -m ruff check goga/ tests/` + `.venv/bin/python -m ruff format --check goga/pipeline/compiler/phase_step.py goga/pipeline/compiler/stage_step.py tests/pipeline/compiler/test_data_models.py` — fix formatting if necessary
+- [x] **Completion**: mark checkboxes complete
 
 ### Task 3: `parse_dsl` pass 4b — the stage-body gate grammar (TDD coding)
 
