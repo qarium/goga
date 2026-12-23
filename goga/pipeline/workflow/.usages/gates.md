@@ -127,9 +127,9 @@ stages:
 
 ## Anti-patterns
 
-- Do not author `gates` in an extend-entry or in a stage body — both are
-  strict structural errors; the checks of any stage are authored in the
-  stages block by the stage's name.
+- Do not author `gates` in an extend-entry — it is a strict structural
+  error; checks of a new stage are authored in the `stages` block by the new
+  stage's name.
 
 This cell does NOT act on gates — no command composition, no emission
 decisions, no retry interpretation. The compiler translates the authored

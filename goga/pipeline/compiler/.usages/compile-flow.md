@@ -218,47 +218,97 @@ body) translated to the afm per-stage key `script_timeout`.
 
 ## Gates compilation (`verify`)
 
-A stage carrying authored check steps compiles a stage-level completion
-gate — the engine `verify` field, in the canonical slot after `assistants`.
+A stage with at least one effective check compiles a `verify` field after
+`assistants`. Checks may be authored on the original pipeline stage and in
+the effective workflow. Pipeline checks are the baseline; workflow checks
+extend them.
 
-Translation (authored → engine):
+The effective order is always:
 
-| Authored | Emitted | Note |
-|----------|---------|------|
-| `script` | `run` | shell step; timeout materializes `1h` when not authored |
-| `agent` | `command` | agent-aware: `claude` → the bare alias `claude` (the engine withholds the author's Claude credentials from any AI verifier whose command is not exactly the bare alias — the claude wrapper is invocation-shape, so the bare alias is protocol-equivalent and authenticates); any other agent → `/home/goga/bin/<agent>-as-claude.sh` — composed directly, no existence checks |
-| `patience` | `review_patience` | settings, authored keys only |
-| `max_iterations` | `max_failures` | settings, authored keys only |
-| `fresh_correction` | `fresh_correction` | unchanged |
-| `name`/`prompt`/authored `timeout` | same | verbatim |
+1. pipeline stage `gates`, in authored order;
+2. `workflow.stages.<name>.gates`, in authored order.
 
-- No workflow-level settings block → the gate is the steps alone (list
-  form); any authored setting key → the container form (steps + settings).
-  The settings block without per-stage steps is inert.
-- Steps compile in authored order; every loop-expanded copy carries the
-  same gate; a skipped stage emits nothing; an empty gates list equals
-  absence (authored emptiness normalizes to `None` at parse, and the
-  emission guard treats an empty programmatic list the same — no `verify`
-  key, no body check).
-- Pre-run strict errors (naming the stage): gates on a stage whose body
-  carries `script`; gates on a planning-only stage (translated agents
-  exactly `["planning"]`); an authoring `gates` or raw `verify` key in a
-  stage body — `verify` is compiled-only, authored through
-  `workflow.stages`. A check step carrying both or neither of
-  `script`/`agent`, or carrying `prompt` alongside `script` (the engine
-  accepts `prompt` on AI steps only), fails with the parser's message —
-  authored files hit the parser first, but a programmatic workflow (a tool
-  contribution) reaches the compiler unvalidated.
-- Value grammar (durations, name text) passes verbatim — the engine
-  reports malformed values at preflight. goga performs no cross-field
-  checks of engine constraints and never executes or interprets the gate.
-- A step's authored `env` map never reaches the emission (the engine's
-  verify-step schema has no `env` field) — the compiler emits an
-  env-carrying step exactly like an env-free one; the pipeline run
-  coordination's gate wrapper generation delivers the env downstream (and
-  re-injects the credential pair the engine withholds from the closure form
-  of a `claude` step).
-- A gate-free workflow compiles byte-identically.
+The lists are concatenated, never merged by name. Duplicate names remain
+independent checks. An empty or absent list adds nothing and cannot clear
+the other source.
+
+### Pipeline-authored steps
+
+```yaml
+implement:
+  title: Implement
+  prompt: Implement the feature.
+  gates:
+    - name: tests
+      script: pytest -q
+    - name: review
+      prompt: Review the change for correctness.
+```
+
+A pipeline script step emits `run` and the default `timeout: 1h`. A pipeline
+prompt step emits `command`, the authored `prompt`, and no authored/default
+timeout. Its agent resolves in this order:
+
+1. effective stage agent (workflow stage override, or the extend-entry agent
+   where that authoring origin applies);
+2. the `global_agent` argument;
+3. AFM's default agent, `claude`.
+
+`global_agent` is the caller-resolved effective global agent: the workflow's
+global agent when present, otherwise the configured pipeline agent. Pass it
+when compiling pipeline prompt checks that may need this tier:
+
+```python
+documents = compile_flow(
+    pipeline_path,
+    flow_path,
+    workflow=workflow,
+    global_agent="reviewer",
+)
+```
+
+The agent named `claude` compiles to the bare `claude` command. Any other
+agent compiles to `/home/goga/bin/<agent>-as-claude.sh`. Pipeline gate steps
+do not accept `agent`, `env`, or `timeout`.
+
+### Workflow-authored steps and retry settings
+
+Workflow steps retain their existing translation: `script` becomes `run`,
+an explicit `agent` becomes `command`, and authored `timeout` and `prompt`
+are carried as before. A workflow AI step still requires its own explicit
+agent; `global_agent` never supplies it. Workflow step `env` remains outside
+the emitted verify-step schema and keeps its existing delivery behavior.
+
+The optional workflow-level `gates` settings apply to every stage with a
+nonempty combined check list, including a stage with pipeline checks only:
+
+| Authored setting | Emitted setting |
+|---|---|
+| `patience` | `review_patience` |
+| `max_iterations` | `max_failures` |
+| `fresh_correction` | `fresh_correction` |
+
+Only authored settings are emitted. With no settings, `verify` remains the
+list form and AFM defaults apply. A settings block with no effective steps
+is inert.
+
+### Stage lifecycle and errors
+
+- A skipped stage emits no gate.
+- Every loop-expanded copy receives the combined check list.
+- An extend-stage does not inherit pipeline gates from another stage; its
+  checks come only from the workflow entry under its own stage name.
+- Gates on a script-only or planning-only stage are structural errors naming
+  the stage.
+- Typed pipeline `gates` are legal on original stages. A raw unextracted
+  `gates` key in a stage body, including an extend body, is rejected
+  defensively; raw pipeline `verify` remains forbidden.
+- Malformed programmatic gate models fail before invalid `run`/`command`
+  combinations are emitted.
+
+The compiler does not execute checks or interpret retry, verdict, waiver,
+or credential behavior. Pipelines without gates compile byte-identically,
+and existing workflow-only gates retain their output and ordering.
 
 ## Collaboration emission
 

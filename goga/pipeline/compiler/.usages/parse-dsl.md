@@ -24,7 +24,7 @@ print(fmt)  # BodyFormat.PHASES or BodyFormat.STAGES
 if header.roles is not None:
     print(header.roles.planner)  # inline override or None
 for step in body.steps:
-    print(step.name, step.title)
+    print(step.name, step.title, step.gates)
 ```
 
 ## The header repeatable flag
@@ -88,6 +88,64 @@ workflow-file or without one — and every loop-expanded copy carries
 them. Assistants are forbidden on a stage whose body carries `script`
 and on a planning-only stage. An `assistants` map in a workflow
 extend-entry body is a structural error there (workflow-side rule).
+
+## Stage-body completion gates
+
+Both body formats accept an optional `gates` list on an original stage. Use
+it for checks that belong to the pipeline itself. The parsed step exposes
+these checks as `step.gates: list[PipelineGateStep] | None`; the `gates` key
+is removed from the step's verbatim `body`.
+
+Phases-list example:
+
+```yaml
+name: Example phases
+description: Implement with baseline completion checks.
+---
+- name: implement
+  title: Implement
+  prompt: Implement the feature.
+  gates:
+    - name: tests
+      script:
+        - pytest tests/pipeline
+        - ruff check .
+    - name: review
+      prompt: Review the implementation for correctness.
+```
+
+Stages-map example:
+
+```yaml
+name: Example stages
+description: Implement with baseline completion checks.
+---
+implement:
+  title: Implement
+  prompt: Implement the feature.
+  gates:
+    - name: tests
+      script: pytest tests/pipeline
+```
+
+Each step accepts exactly these fields:
+
+| Key | Type | Required | Meaning |
+|---|---|---|---|
+| `name` | non-empty string | yes | dashboard label |
+| `script` | non-empty string or non-empty list of non-empty strings | xor `prompt` | shell check; list items are joined with newlines |
+| `prompt` | non-empty string | xor `script` | AI-review instruction |
+
+An empty `gates: []` equals absence and produces `step.gates is None`.
+A non-list value such as `gates: null` raises `StructuralError` at
+`stage <name>.gates`. Each malformed item raises `StructuralError` at
+`stage <name>.gates[<i>]` with its zero-based index. This includes forbidden
+or unknown keys, both or neither action key, and invalid action values
+including null.
+
+There is no top-level pipeline `gates` block. The unrelated boolean
+`assistants.<assistant>.gate` keeps its own meaning. Parsing a gate does not
+run it, choose its agent, or assign its timeout.
 
 ## YAML links and shared starting points
 
@@ -163,6 +221,8 @@ objects. Pure (modulo exceptions).
 | Unknown key in header `roles` block (incl. `summary`) | structural error "unknown role in header.roles: <key>; valid keys: planner, executor, reviewer" |
 | Non-str value in header `roles.<key>`            | structural error "non-str value in header.roles.<key>" |
 | Body shape is neither list nor dict             | structural error "unsupported body format" |
+| Present `gates` value is not a list | `StructuralError` naming `stage <name>.gates` |
+| Malformed gate item | `StructuralError` naming `stage <name>.gates[<i>]` |
 
 `parse_dsl` does NOT raise on empty body — that check lives in `compile_flow`.
 An absent `roles` block and an empty `roles:` mapping are both represented

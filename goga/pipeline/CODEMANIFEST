@@ -277,25 +277,30 @@ Annotations: |
   bare claude command, while its env-carrying closure re-injects the
   credential pair the engine withholds from a non-bare verifier.
 
-  The run coordination resolves the effective global agent and the
-  effective launch env base from the effective workflow document and
-  the effective project configuration. The workflow's global agent,
-  when the effective workflow carries one, is the global agent of the
-  run — the single value feeding the afm client command, the per-stage
-  wrapper exec fallback, and the assistant fallback; with no workflow
-  global the effective pipeline agent holds the role (the pipeline
-  section is optional — an absent section resolves to the empty
-  default: agent None, env empty). The effective
-  launch env base is the key-wise merge of the effective pipeline.env
-  with the workflow's global env — a workflow key overrides the
-  same-named configuration key, untouched configuration keys survive;
-  the CLI entries layer above the base and the engine-variable keys drop
-  from it silently. The globals activate only through the run's
-  workflow: with the layer off or no workflow resolved, the
-  configuration values feed the same consumption points. Gate AI-review
-  steps keep their own strict agent requirement — the global agent is
-  never their fallback. The card form performs no global resolution —
-  wrapper generation and launch layers are run-only surfaces.
+  The run coordination resolves the effective global agent once from the
+  effective workflow document and effective project configuration: workflow
+  global agent, otherwise pipeline.agent. Resolution happens after the
+  workflow overlay and before compilation. The single value feeds pipeline
+  prompt-gate compilation, the AFM client command, the per-stage wrapper exec
+  fallback, and the assistant fallback. A pipeline prompt gate uses the
+  effective stage agent first, then this global value, then AFM's default.
+  Standalone workflow AI gates retain their explicit-agent requirement and
+  never consume the global fallback.
+
+  The launch env base merges effective pipeline.env with the workflow env by
+  key, with workflow taking precedence on shared keys. CLI entries layer above
+  the base, and reserved engine-variable keys drop silently. With the workflow
+  layer disabled or unresolved, configuration values supply the same consumers.
+  An absent pipeline section supplies agent None and an empty env map. The
+  card path performs no global agent resolution. It uses the compiler's stage
+  ids and titles; wrapper generation and launch layers belong to the run path.
+
+  Gate step addressing is source-aware: only workflow gate steps may carry
+  env. `apply_gate_env_wrappers` selects env-declaring steps from the
+  workflow suffix of a compiled verify list — the compiler records the
+  pipeline prefix length and the owning workflow stage name in memory, and
+  the delivery addresses entries by that boundary. Keep secret and
+  authored-env values out of logs and errors.
 
   Collaboration delivery: the afm configuration write materializes the
   engine's collaboration plumbing from the artifacts the run already
@@ -894,34 +899,22 @@ Annotations: |
         overlay result; a disabled decision delivers nothing (the layer is
         off) and the overlay is the passthrough `WorkflowOverlay` of the
         merged workflow
-    13. Resolve the in-container project name via `resolve_project_name`
-        (None when the git origin remote is unavailable). Compile via
-        `compile_flow` with the overlay workflow (the resolved workflow when
-        the layer is off), the in-container project root (Path.cwd()) as
-        root_dir, and the project name; receive the documents tuple;
-        structural errors propagate unchanged
-    14. Resolve the effective global agent: the agent field of the
-        overlay workflow document when it carries one, otherwise the
-        effective configuration's pipeline.agent (an absent pipeline
-        section resolves to the empty default before any read — the
-        section is optional, the workflow globals hold the run
-        settings). The resolved value
-        feeds the per-stage wrapper generation (its exec fallback), the
-        afm configuration write (the client command and the assistant
-        fallback), and nothing else
-    15. Apply the per-stage env wrappers via `apply_stage_env_wrappers`
-        over the compiled stages — the overlay workflow document, the
-        effective global agent (resolved at step 14), and the composed
-        flow path — a
-        post-compile script/command rewrite of exactly the env-declaring
-        stages in the flow-file `compile_flow` already wrote (a script
-        stage wraps its script payload, every other stage its resolved
-        agent command); a no-op that touches no
-        file when none declare env. Then apply the per-step gate env
-        wrappers via `apply_gate_env_wrappers` over the same compiled
-        stages and flow path — the same closure delivery for the env maps
-        authored on gates check steps (both step kinds); a no-op that
-        touches no file when no step declares env
+    13. Resolve the effective global agent once from the overlay workflow
+        document's agent, falling back to the effective configuration's
+        pipeline.agent. The optional pipeline section has already normalized
+        to its empty default. Retain this value for compilation and every
+        later global-agent consumer.
+    14. Resolve the in-container project name with `resolve_project_name`
+        (None when the git origin remote is unavailable). Call `compile_flow`
+        with the overlay workflow, the absolute current directory in the
+        container as root_dir, the resolved project_name, and the
+        global_agent from step 13. Receive the documents tuple; structural
+        errors propagate unchanged.
+    15. Apply `apply_stage_env_wrappers` over the compiled stages, the
+        overlay workflow, the same effective global agent, and the flow
+        path. Then call `apply_gate_env_wrappers` over those stages, the
+        overlay workflow, and the flow path. Both retain their no-file-touch
+        behavior when there are no applicable env declarations.
     16. Materialize agent prompts atomically (validate-all, then wipe, then
         write): resolve the default prompts directory per `default_prompts`;
         for each overridable role (planner, executor, reviewer) require an
@@ -931,7 +924,7 @@ Annotations: |
         present, defaults otherwise, summary always from the default
     17. Author the afm home: write the afm configuration file via
         `write_afm_config` with the
-        effective global agent (resolved at step 14), the compiled flow
+        effective global agent (resolved at step 13), the compiled flow
         document, the
         effective workflow document (the overlay workflow; the resolved
         workflow when the amendment layer is off; None when no workflow
@@ -1010,17 +1003,20 @@ Annotations: |
       silently from the layer, the inherited launch values stand
     - The effective global agent resolves once per run from the overlay
       workflow document's agent field, falling back to the effective
-      pipeline.agent; it feeds exactly the three consumption points
-      and nothing else; with the workflow layer off or no workflow
-      resolved the effective pipeline.agent holds the role; the
-      pipeline section is optional — an absent section normalizes to
-      the empty PipelineConfig right after the config overlay
+      pipeline.agent; it feeds exactly four consumption points — pipeline
+      prompt-gate compilation, the AFM client command, the per-stage env
+      wrapper exec fallback, and the assistant fallback; with the workflow
+      layer off or no workflow resolved the effective pipeline.agent holds
+      the role; the pipeline section is optional — an absent section
+      normalizes to the empty PipelineConfig right after the config overlay
     - The launch env base is the key-wise merge of pipeline.env with
       the workflow global env (workflow wins per key, config keys
       survive); CLI entries stay above; engine-variable keys still
       drop silently
-    - A gate AI-review step carries its own agent requirement — the
-      global agent never backs a gate step
+    - A pipeline prompt gate can use the global agent (after the effective
+      stage agent, before AFM's default); a standalone workflow AI gate
+      cannot — the global agent never backs a workflow-authored AI gate
+      step
     - Always pass the absolute pipeline path to `compile_flow` — never the
       bare name
     - Always pass the absolute compiled flow path to `run_flow` — never the
@@ -1530,9 +1526,10 @@ Annotations: |
   location: gate_env_wrappers.py
   annotations: |
     Deliver the per-step gate env instructions of a compiled flow: generate
-    one sh closure wrapper per env-declaring gates check step (a
-    `WorkflowGateStep` with a non-None env map), patch the
-    run/command fields of exactly those steps in the ALREADY WRITTEN
+    one sh closure wrapper per env-declaring workflow gates check step (a
+    `WorkflowGateStep` with a non-None env map — only workflow gate steps
+    may carry env; a pipeline-authored check step has no env field), patch
+    the run/command fields of exactly those steps in the ALREADY WRITTEN
     flow-file, and return a new stage list where those steps' verify gates
     point at their wrappers. Steps without an env instruction pass through
     as the SAME objects, untouched.
@@ -1550,18 +1547,29 @@ Annotations: |
 
     Algorithm:
     1. Select the compiled stages whose workflow entry's gates list
-       carries at least one non-None step env map (matched by stage name —
-       exact id first, then the loop-expansion suffix of the workflow
-       stage name, the same resolution `apply_stage_env_wrappers`
-       applies); with none — return the input list unchanged WITHOUT
-       reading or writing `flow_path` (the env-free invariant)
+       carries at least one non-None step env map, by the verify gate's
+       source boundary. When workflow_stage_name is present, look up
+       exactly that workflow stage and select its env-declaring steps.
+       Otherwise, a positive pipeline_step_count contributes no claim.
+       For a zero prefix without a source name, use the legacy exact-id
+       and loop-suffix lookup for direct callers. With none — return
+       the input list unchanged WITHOUT reading or writing `flow_path`
+       (the env-free invariant)
     2. Validate every claimed step's env keys as legal environment
        variable names (POSIX shape) BEFORE writing any file — an illegal
        key (a shell metacharacter, a non-string key) would inject into or
        break the generated export line; raise one strict pre-run error
        naming the stage, the step, and the key
     3. Generate one sh closure per claimed step in a container-local temp
-       directory (owner-only access, 0o700). On a claude-agent AI step the
+       directory (owner-only access, 0o700). Keep each env-declaring
+       workflow step's authored workflow index for looking up the step
+       kind and rendering its closure, and address the serialized entry
+       and the rebuilt in-memory step at the pipeline prefix length plus
+       that index (the workflow suffix of the compiled verify list);
+       resolve the workflow suffix BEFORE writing any closure or flow
+       file — a claimed entry with no compiled target at its addressed
+       index raises the existing strict pre-run error channel. On a
+       claude-agent AI step the
        closure first re-injects the withheld credential pair: the
        ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL values present in the
        process environment are captured at generation time and exported
@@ -1581,14 +1589,17 @@ Annotations: |
        unique-checked)
     4. Patch `flow_path`: rewrite ONLY the claimed steps' run (a script
        step) or command (an agent step) lines in the serialized verify
-       sections of the claimed stages to the absolute wrapper paths — a
+       sections of the claimed stages to the absolute wrapper paths, each
+       at its addressed index (pipeline prefix length plus authored
+       workflow index) — a
        block-literal old value (a multi-line authored script) is consumed
        whole with its continuation lines; both emission forms (the list
        form and the settings container form) patch identically; every
-       other byte of the file stays untouched
+       pipeline entry and every other byte of the file stays untouched
     5. Return the new list: claimed stages carry rebuilt verify gates
        (fresh `FlowVerify`/`FlowVerifyStep` objects — the compiled values are
-       never mutated); every other stage is the SAME input object
+       never mutated) with their settings and source boundary preserved;
+       every other stage is the SAME input object
 
     Requirements:
     - The input list and its stage objects are never mutated
@@ -1609,6 +1620,12 @@ Annotations: |
     - The engine's verify-step schema carries no env field (an emitted
       env key is rejected at flow load) — the delivery is exclusively
       goga-side composition, never an emitted key
+    - Only workflow gate steps may carry env — pipeline-authored checks
+      keep their original run or command values
+    - The rebuilt gates preserve their settings and source boundary (the
+      pipeline prefix length and the workflow stage name)
+    - Addressing uses step indices — equal labels are independent, and
+      duplicate step names and every loop copy resolve their own entries
 
     Constraints:
     - Do not compile, reorder, or restructure stages — this runs after

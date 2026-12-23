@@ -158,25 +158,29 @@ A workflow-file may carry two global run settings — `agent` (a string) and
 the configuration's own pipeline globals:
 
 - The **effective global agent** is the workflow's `agent` when it carries
-  one, else the effective `pipeline.agent`. One resolved value feeds the
-  three global consumers: the afm client command of the configuration
-  write, the exec fallback of the per-stage env wrappers, and the
-  assistant fallback (an assistant declaration without its own agent
-  launches under the workflow's global agent).
+  one, else the effective `pipeline.agent`. It is resolved once after the
+  effective workflow is assembled and before compilation. One value feeds
+  four consumers: pipeline prompt-gate compilation, the AFM client command,
+  the exec fallback of per-stage env wrappers, and the assistant fallback.
 - The **effective launch env base** is `pipeline.env` key-wise merged with
-  the workflow's `env` — a workflow key overrides the same-named config
-  key, untouched config keys survive. CLI entries (`-e` /
-  `GOGA_EXTRA_ENV`) stay above the base; engine-variable keys drop
-  silently, as ever.
+  the workflow's `env` — a workflow key overrides the same-named config key,
+  untouched config keys survive. CLI entries (`-e` / `GOGA_EXTRA_ENV`) stay
+  above the base; engine-variable keys drop silently, as ever.
+
+A pipeline prompt gate resolves its agent through the effective stage agent,
+then this effective global agent, then AFM's default `claude`. This fallback
+belongs only to pipeline-authored `prompt` steps. A workflow-authored AI gate
+still requires its own explicit `agent` and never uses the global fallback.
 
 The globals are ambient: stages, gate steps, and assistants inherit the
-global env through the afm launch layer exactly as they inherit
+global env through the AFM launch layer exactly as they inherit
 `pipeline.env`. Activation is workflow-scoped — with `--no-workflow`, a
-silent auto-match miss, or no workflow-file, the configuration values
-feed the same points and nothing changes. The `pipeline:` section is
-optional throughout: an absent section is the empty default, so the
-workflow globals alone carry the run settings. Gate AI-review steps still
-require their own `agent` — the global agent is not their fallback.
+silent auto-match miss, or no workflow-file, the configuration values feed
+the same points and nothing changes. The `pipeline:` section is optional:
+an absent section is the empty default.
+
+Pipeline gate steps do not author `env`; existing workflow gate env wrappers
+and the bare-`claude` credential behavior are unchanged.
 
 ## Run events
 

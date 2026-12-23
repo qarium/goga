@@ -43,7 +43,16 @@ step) field points at. The compiler emits the step exactly as it would
 without env; after compilation goga patches the claimed steps' lines in the
 written flow-file to point at their wrappers — a targeted patch; every other
 byte of the flow-file stays untouched, and a run whose gates declare no step
-env is not rewritten at all (byte-identical). The wrapper:
+env is not rewritten at all (byte-identical).
+
+Env delivery uses the workflow stage recorded by the compiler, including
+for workflow-only gates and loop-expanded copies. In a mixed gate, a
+workflow step at index i occupies the compiled index equal to the pipeline
+prefix length plus i. Equal labels remain independent. Direct callers that
+construct a gate with the default boundary can use the existing exact-id
+and loop-suffix lookup.
+
+The wrapper:
 
 1. exports the step's env values (above every global env layer),
 2. carries the payload — the authored script lines as-is on a script step
