@@ -323,7 +323,8 @@ def _step_field_position(body: list[str], entry_at: int, entry_indent: int) -> i
         if match is not None and len(match.group(1)) == entry_indent + _STAGE_FIELD_INDENT:
             return cursor
 
-        if line.lstrip(" ").startswith("- ") or not line.startswith(" "):
+        # Blank lines and deeper dashes can belong to a multiline label.
+        if line.strip() and _line_indent(line) <= entry_indent:
             break
 
         cursor += 1

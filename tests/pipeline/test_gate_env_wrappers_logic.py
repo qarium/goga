@@ -1109,6 +1109,79 @@ class TestCompileDeliveryOwnership:
         assert by_id["on"] == baseline
         assert by_id["'on'"]["verify"][0]["run"] == str(wrapper)
 
+    def test_wrapped_stage_id_does_not_capture_shorter_stage_patch(self, tmp_path: Path, wrapper_base: Path) -> None:
+        """A longer ID sharing the shorter ID's serialized first line keeps its own checks."""
+        short_id = "build " + "x" * 72
+        long_id = short_id + " later"
+        baseline = [
+            {"name": "first", "script": "echo first"},
+            {"name": "second", "script": "echo second"},
+        ]
+        pipeline = {
+            long_id: {"title": "Long", "gates": baseline},
+            short_id: {"title": "Short", "gates": baseline[:1]},
+        }
+        workflow = {
+            "stages": {short_id: {"gates": [{"name": "workflow", "script": "echo workflow", "env": {"A": "1"}}]}},
+        }
+        stages, overlay, flow_path = _compile_pipeline(
+            tmp_path,
+            "name: Deploy\ndescription: d\n---\n" + yaml.safe_dump(pipeline, sort_keys=False),
+            yaml.safe_dump(workflow),
+        )
+        original = flow_path.read_text()
+        assert f"- id: {short_id}\n    later\n" in original
+
+        result = apply_gate_env_wrappers(stages, overlay, flow_path)
+
+        assert result[0] is stages[0]
+        wrapper = Path(result[1].fields["verify"].steps[1].run)
+        assert wrapper.parent == wrapper_base
+        assert wrapper.read_text() == "#!/bin/sh\nexport A=1\necho workflow\n"
+        assert flow_path.read_text() == original.replace("    run: echo workflow\n", f"    run: {wrapper}\n")
+
+    def test_multiline_stage_id_selects_its_verify_block(self, tmp_path: Path, wrapper_base: Path) -> None:
+        """A quoted ID with an embedded newline is matched in full."""
+        stage_id = "build\nlater"
+        pipeline = {stage_id: {"title": "Build", "gates": [{"name": "base", "script": "echo base"}]}}
+        workflow = {
+            "stages": {stage_id: {"gates": [{"name": "workflow", "script": "echo workflow", "env": {"A": "1"}}]}},
+        }
+        stages, overlay, flow_path = _compile_pipeline(
+            tmp_path,
+            "name: Deploy\ndescription: d\n---\n" + yaml.safe_dump(pipeline),
+            yaml.safe_dump(workflow),
+        )
+        original = flow_path.read_text()
+
+        result = apply_gate_env_wrappers(stages, overlay, flow_path)
+
+        wrapper = Path(result[0].fields["verify"].steps[1].run)
+        assert wrapper.parent == wrapper_base
+        assert wrapper.read_text() == "#!/bin/sh\nexport A=1\necho workflow\n"
+        assert flow_path.read_text() == original.replace("    run: echo workflow\n", f"    run: {wrapper}\n")
+
+    @pytest.mark.parametrize("settings", [False, True], ids=["list", "container"])
+    @pytest.mark.parametrize(
+        "name", ["review\n- next line", "review" * 14 + " - next line"], ids=["multiline", "wrapped"]
+    )
+    def test_gate_name_continuation_preserves_the_workflow_run_patch(
+        self, tmp_path: Path, wrapper_base: Path, settings: bool, name: str
+    ) -> None:
+        """Gate labels with blank or dash-prefixed continuations stay byte-identical."""
+        workflow = {"stages": {"build": {"gates": [{"name": name, "script": "echo workflow", "env": {"A": "1"}}]}}}
+        if settings:
+            workflow["gates"] = {"max_iterations": 2}
+        stages, overlay, flow_path = _compile_pipeline(tmp_path, _GATED_PIPELINE_TEXT, yaml.safe_dump(workflow))
+        original = flow_path.read_text()
+
+        result = apply_gate_env_wrappers(stages, overlay, flow_path)
+
+        wrapper = Path(result[0].fields["verify"].steps[1].run)
+        assert wrapper.parent == wrapper_base
+        assert wrapper.read_text() == "#!/bin/sh\nexport A=1\necho workflow\n"
+        assert flow_path.read_text() == original.replace("run: echo workflow\n", f"run: {wrapper}\n")
+
     def test_hyphenated_stage_and_gate_names_get_distinct_closures(self, tmp_path: Path, wrapper_base: Path) -> None:
         """Stage and step names with hyphens cannot cause closures to share a file."""
         stages, workflow, flow_path = _compile_pipeline(
