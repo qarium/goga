@@ -34,6 +34,7 @@ from .phase_step import PhaseStep
 from .phases_body import PhasesBody
 from .pipeline_assistant import PipelineAssistant
 from .pipeline_document import PipelineDocument
+from .pipeline_gate_step import PipelineGateStep
 from .pipeline_header import PipelineHeader
 from .serialize_flow import serialize_flow
 from .stage_step import StageStep
@@ -1666,8 +1667,10 @@ def _reject_gate_body(stage_name: str, body: dict[str, Any]) -> None:
     """Reject a gate on a body that cannot host one (the step-4.11 body checks).
 
     Args:
-        stage_name: The BASE stage id (the authoring site —
-            ``workflow.stages.NAME``), used in the error messages.
+        stage_name: The BASE stage id, used in the error messages —
+            SOURCE-NEUTRAL (no authoring-site prefix): the combined gate list
+            may carry pipeline-only checks, so a pipeline gate on a script
+            stage must fail with ``workflow=None`` too.
         body: The ORIGINAL produced copy's working body (the copies share
             shape, so the first produced id's body decides for all of them).
 
@@ -1680,10 +1683,10 @@ def _reject_gate_body(stage_name: str, body: dict[str, Any]) -> None:
             equals ``roles: [planner]``.
     """
     if "script" in body:
-        raise StructuralError(f"gates are forbidden on a script stage in workflow.stages.{stage_name}")
+        raise StructuralError(f"gates are forbidden on a script stage in {stage_name}")
 
     if _translate_body_agents(body) == ["planning"]:
-        raise StructuralError(f"gates are forbidden on a planning-only stage in workflow.stages.{stage_name}")
+        raise StructuralError(f"gates are forbidden on a planning-only stage in {stage_name}")
 
 
 def _verify_step_from_authored(stage_name: str, index: int, step: WorkflowGateStep) -> FlowVerifyStep:
@@ -1753,88 +1756,208 @@ def _verify_step_from_authored(stage_name: str, index: int, step: WorkflowGateSt
     )
 
 
-def _verify_from_steps(steps: list[FlowVerifyStep], settings: WorkflowGates | None) -> FlowVerify:
-    """Build the stage gate from its compiled steps and the workflow settings block.
+def _verify_step_from_pipeline(
+    stage_name: str,
+    index: int,
+    step: PipelineGateStep,
+    stage_agent: str | None,
+    global_agent: str | None,
+) -> FlowVerifyStep:
+    """Build one emitted verify step from one typed pipeline gate step (step 4.11).
 
     Args:
-        steps: The compiled verify steps of one gated stage, in authored order.
+        stage_name: The BASE stage id, used in the error message.
+        index: The step's position in the stage's pipeline gates list, used
+            in the error message.
+        step: One typed ``PipelineGateStep`` of the stage's own ``gates``
+            list — exactly one of ``script``/``prompt`` is not ``None`` and
+            the payload is a non-empty string on every parsed instance
+            (parse-time guarantees, re-checked here for a programmatic
+            instance constructed directly).
+        stage_agent: The effective stage agent — the workflow stage override
+            (including the extend-entry agent where that authoring origin
+            applies), or ``None`` when the stage carries none. The FIRST
+            tier of the resolution chain.
+        global_agent: The caller-resolved effective global agent — the
+            SECOND tier, consumed only by this converter (a workflow AI step
+            never reads it).
+
+    Returns:
+        The ``FlowVerifyStep`` mirror of the pipeline step: a script step
+        carries ``run`` with the timeout materialized to the fixed
+        pipeline-script default ``"1h"`` (a goga-side product default, not an
+        engine contract); a prompt step carries ``command`` composed
+        agent-aware along the chain ``stage_agent → global_agent →
+        ``"claude"`` — the resolved ``claude`` composes the bare alias (the
+        engine's credential exception for AI verifiers applies only to a
+        command that is exactly ``claude``), every other value (including an
+        accepted empty string) composes the in-container wrapper path — and
+        NO timeout at all (the prompt form is timeout-free).
+
+    Raises:
+        StructuralError: When ``step`` carries both or neither of
+            ``script``/``prompt`` (a degenerate programmatic instance — the
+            parser enforces the exclusivity on authored files), or when the
+            selected payload is not a non-empty string (the degenerate-payload
+            arm) — both name the same site and message, so a degenerate model
+            never composes a wrapper path over a non-string payload.
+    """
+    if (step.script is None) == (step.prompt is None):
+        raise StructuralError(
+            f"pipeline gate step must carry exactly one of script/prompt in stage {stage_name}.gates[{index}]",
+        )
+
+    payload = step.script if step.script is not None else step.prompt
+
+    if not isinstance(payload, str) or not payload.strip():
+        raise StructuralError(
+            f"pipeline gate step must carry exactly one of script/prompt in stage {stage_name}.gates[{index}]",
+        )
+
+    if step.script is not None:
+        return FlowVerifyStep(name=step.name, run=step.script, timeout="1h")
+
+    agent = next((value for value in (stage_agent, global_agent, _BARE_VERIFY_AGENT) if value is not None), None)
+
+    return FlowVerifyStep(
+        name=step.name,
+        command=(_BARE_VERIFY_AGENT if agent == _BARE_VERIFY_AGENT else _WRAPPER_PATH_TEMPLATE.format(agent=agent)),
+        prompt=step.prompt,
+        timeout=None,
+    )
+
+
+def _verify_from_steps(
+    steps: list[FlowVerifyStep],
+    settings: WorkflowGates | None,
+    pipeline_step_count: int = 0,
+    workflow_stage_name: str | None = None,
+) -> FlowVerify:
+    """Build the stage gate from its compiled steps, the settings block, and the source boundary.
+
+    Args:
+        steps: The compiled verify steps of one gated stage, in authored
+            order — the pipeline prefix first, then the workflow suffix.
         settings: The workflow-level gates settings block, or ``None`` when
             the workflow authored none (``gates is not None`` ⇔ at least one
             authored key — the parser normalizes emptiness to ``None``).
+        pipeline_step_count: The number of leading steps compiled from the
+            pipeline stage's own ``gates`` — the source boundary prefix.
+        workflow_stage_name: The base stage id whose effective workflow
+            gates contribute the trailing steps, or ``None`` when no
+            workflow stage contributes.
 
     Returns:
         The ``FlowVerify``: with settings authored, the container form — the
         authored keys only, translated into the engine vocabulary
         (``patience`` → ``review_patience``, ``max_iterations`` →
         ``max_failures``, ``fresh_correction`` unchanged); without settings,
-        an instance carrying no setting IS the list emission form.
+        an instance carrying no setting IS the list emission form. Either
+        way the source boundary rides on the instance — in-memory only,
+        never serialized.
     """
     if settings is None:
-        return FlowVerify(steps=steps)
+        return FlowVerify(
+            steps=steps,
+            pipeline_step_count=pipeline_step_count,
+            workflow_stage_name=workflow_stage_name,
+        )
 
     return FlowVerify(
         steps=steps,
         max_failures=settings.max_iterations,
         review_patience=settings.patience,
         fresh_correction=settings.fresh_correction,
+        pipeline_step_count=pipeline_step_count,
+        workflow_stage_name=workflow_stage_name,
     )
 
 
 def _gates_emission(
-    workflow: WorkflowDocument,
+    workflow: WorkflowDocument | None,
     effective: dict[str, WorkflowStage],
     expanded: list[PhaseStep | StageStep],
     expanded_ids: dict[str, list[str]],
+    global_agent: str | None,
 ) -> dict[str, FlowVerify]:
-    """Step 4.11 — translate every gated stage's check steps into per-id stage gates.
+    """Step 4.11 — translate every gated stage's COMBINED check list into per-id stage gates.
 
     Args:
-        workflow: The declarative workflow instructions (the workflow-less
-            compile never reaches this helper — its ``verify_by_id`` is the
-            empty map by construction). The settings source is
+        workflow: The declarative workflow instructions, or ``None`` for a
+            workflow-less compile (settings ``None``). The settings source is
             ``workflow.gates``.
         effective: The resolved per-stage override map (from
-            ``_effective_overrides``), keyed by stage name. Read-only input —
-            the source of each stage's effective gates list.
+            ``_effective_overrides``), keyed by stage name — empty on the
+            workflow-less path. Read-only input — the source of each stage's
+            effective workflow gates list (the extension suffix) and of the
+            effective stage agent feeding the pipeline prompt chain.
         expanded: The loop-expanded working step sequence — the source of each
-            produced id's body for the script/planning checks. Skipped stages
-            are already removed, so their gates are never checked.
+            produced id's body for the script/planning checks and of the
+            pipeline gates list (the baseline prefix; loop copies carry a
+            deep copy of the base gates, so the first produced id decides for
+            the group). Skipped stages are already removed, so their gates
+            are never checked.
         expanded_ids: The base-name → produced-ids map from ``_expand_loops``
             (every final id appears in exactly one produced-ids list).
             Read-only input.
+        global_agent: The caller-resolved effective global agent — the
+            middle tier of the pipeline prompt step's agent chain. Consumed
+            ONLY by the pipeline prompt converter; a workflow AI step never
+            reads it (its explicit-agent requirement stays).
 
     Returns:
         The final-id → gate map. One ``FlowVerify`` is built per gated base
-        stage (the same object shared across its loop-expanded copies —
-        ``_canonical_fields`` deep-copies it per stage at assembly) and
-        mapped onto every produced id of that base name; ungated stages map
-        to nothing. The settings ride on every gated stage iff the
-        workflow-level block authored any key.
+        stage — the pipeline checks in authored order first, then the
+        effective workflow checks in authored order (concatenated, never
+        merged by name; duplicate labels stay independent) — and mapped onto
+        every produced id of that base name (the same object shared across
+        its loop-expanded copies — ``_canonical_fields`` deep-copies it per
+        stage at assembly); ungated stages map to nothing. The settings ride
+        on every gated stage iff the workflow-level block authored any key.
+        The gate records the source boundary: ``pipeline_step_count`` equals
+        the pipeline prefix length (the workflow check at authored index
+        ``i`` occupies compiled index ``pipeline_step_count + i``) and
+        ``workflow_stage_name`` is the base stage id exactly when a workflow
+        stage contributed steps.
 
     Raises:
         StructuralError: When a gated stage's body carries ``script``, when
-        its translated agents are exactly ``["planning"]``, or when a check
-        step carries both or neither of ``script``/``agent`` (see
-        ``_verify_step_from_authored``) — each check runs once per stage
-        name on the first produced copy's body (the copies share shape),
-        after skip removal and loop expansion.
+        its translated agents are exactly ``["planning"]``, when a pipeline
+        check step is degenerate (see ``_verify_step_from_pipeline``), or
+        when a workflow check step carries both or neither of
+        ``script``/``agent`` (see ``_verify_step_from_authored``) — each
+        check runs once per stage name on the first produced copy's body
+        (the copies share shape), after skip removal and loop expansion.
     """
-    settings = workflow.gates
+    settings = workflow.gates if workflow is not None else None
     bodies = {step.name: step.body for step in expanded}
+    gates_by_id = {step.name: step.gates for step in expanded}
     verify_by_id: dict[str, FlowVerify] = {}
 
     for base_name, produced_ids in expanded_ids.items():
-        stage = effective.get(base_name)
-        gates = stage.gates if stage is not None else None
-        if not gates:
+        wf = effective.get(base_name)
+        pipeline_gates = gates_by_id[produced_ids[0]] or []
+        wf_gates = (wf.gates or []) if wf is not None else []
+        combined = pipeline_gates + wf_gates
+        if not combined:
             continue
 
         # The first produced copy's body decides for the whole group — the
         # copies share shape (deep copies of one override-applied body).
         _reject_gate_body(base_name, bodies[produced_ids[0]])
 
-        steps = [_verify_step_from_authored(base_name, index, authored) for index, authored in enumerate(gates)]
-        verify = _verify_from_steps(steps, settings)
+        stage_agent = wf.agent if wf is not None else None
+        pipeline_steps = [
+            _verify_step_from_pipeline(base_name, index, gate, stage_agent, global_agent)
+            for index, gate in enumerate(pipeline_gates)
+        ]
+        wf_steps = [_verify_step_from_authored(base_name, index, authored) for index, authored in enumerate(wf_gates)]
+        verify = _verify_from_steps(
+            pipeline_steps + wf_steps,
+            settings,
+            pipeline_step_count=len(pipeline_steps),
+            workflow_stage_name=base_name if wf_steps else None,
+        )
 
         for produced_id in produced_ids:
             verify_by_id[produced_id] = verify
@@ -1981,12 +2104,13 @@ def _make_expanded_copy(
         fmt: The body format — selects ``PhaseStep`` vs ``StageStep``.
 
     Returns:
-        A new step instance for the expanded copy (body and assistant
-        declarations deep-copied, so copies never alias one another or the
-        base step). PHASES copies carry no ``depends_on`` (position derives
-        it later); STAGES copies carry the original external ``depends_on``
-        on the first copy and a chain reference to the previous copy
-        (``NAME-(index-1)``) on every subsequent copy.
+        A new step instance for the expanded copy (body, assistant
+        declarations, and typed gates deep-copied, so copies never alias one
+        another or the base step — every copy carries the base stage's
+        combined gate list). PHASES copies carry no ``depends_on`` (position
+        derives it later); STAGES copies carry the original external
+        ``depends_on`` on the first copy and a chain reference to the
+        previous copy (``NAME-(index-1)``) on every subsequent copy.
 
     Raises:
         TypeError: When a STAGES expansion receives a non-``StageStep`` (an
@@ -1994,9 +2118,10 @@ def _make_expanded_copy(
     """
     body = copy.deepcopy(step.body)
     assistants = copy.deepcopy(step.assistants)
+    gates = copy.deepcopy(step.gates)
 
     if fmt is BodyFormat.PHASES:
-        return PhaseStep(name=new_id, title=step.title, body=body, assistants=assistants)
+        return PhaseStep(name=new_id, title=step.title, body=body, assistants=assistants, gates=gates)
 
     # STAGES: first copy inherits the original external depends_on (rewritten in
     # 5c); later copies chain to the previous copy by id.
@@ -2010,7 +2135,14 @@ def _make_expanded_copy(
     else:
         depends_on = [f"{step.name}-{index - 1}"]
 
-    return StageStep(name=new_id, title=step.title, depends_on=depends_on, body=body, assistants=assistants)
+    return StageStep(
+        name=new_id,
+        title=step.title,
+        depends_on=depends_on,
+        body=body,
+        assistants=assistants,
+        gates=gates,
+    )
 
 
 def _expand_loops(
@@ -2453,7 +2585,8 @@ def _reconstruct_body(
     dict[str, dict[str, str] | None],
     _MemoryEmission,
     _CollaborationEmission,
-    dict[str, FlowVerify],
+    dict[str, WorkflowStage],
+    dict[str, list[str]],
 ]:
     """Apply the workflow reconstruction branch, returning a NEW step sequence.
 
@@ -2468,25 +2601,29 @@ def _reconstruct_body(
         final-id → effective-notes map, the ``_MemoryEmission`` (the compiled
         memory block plus the final-id → memory-keys map), the
         ``_CollaborationEmission`` (the compiled collaboration block, the team
-        list, and the final-id → attachment-entries map), and the final-id →
-        stage-gate map of step 4.11. The four companion values travel as
-        separate return values — never threaded into the step bodies — and
-        are consumed per step by ``_canonical_fields`` (loop-expanded copies
-        resolve through their base name, keeping the keys uniform across
-        copies).
+        list, and the final-id → attachment-entries map), the resolved
+        per-stage override map (from ``_effective_overrides`` — the source of
+        each stage's effective workflow gates), and the base-name →
+        produced-ids map (from ``_expand_loops``). The five companion values
+        travel as separate return values — never threaded into the step
+        bodies — and are consumed per step by ``_canonical_fields`` (loop-
+        expanded copies resolve through their base name, keeping the keys
+        uniform across copies). The gates emission of step 4.11 is NOT part
+        of this return — the caller runs it ONCE after the branch (in both
+        the workflow and the workflow-less path), so attachment errors of
+        4.10 still fire before gates errors of 4.11.
 
     Raises:
         StructuralError: When a ``workflow.extend.<name>.before/.after`` ref
             matches no step name (4a1), when a ``workflow.stages`` name matches
             no step name (4pre), when every step is skipped (post-4skip
-            empty-body guard), on any check of the step-4.10 two-surface
+            empty-body guard), or on any check of the step-4.10 two-surface
             assembly (a namespace collision naming both sites, an unresolved
             namespace member, a skip entry targeting no pipeline declaration
             of the stage, an unknown reference, a when-less entry naming no
             pipeline declaration of the stage, a duplicate name in one stage
             list, an attachment on a script or planning-only stage — with
-            the attachment's own site prefix), or on any gates check of
-            step 4.11 (a gate on a script or planning-only stage).
+            the attachment's own site prefix).
     """
     steps: list[PhaseStep | StageStep] = [copy.deepcopy(step) for step in body.steps]
     _strict_validate_extend_refs(steps, workflow)
@@ -2502,23 +2639,23 @@ def _reconstruct_body(
     if fmt is BodyFormat.STAGES:
         _rewrite_external_depends_on(expanded, expanded_ids)
 
-    # The gates companion runs LAST (4.11, after the attachments of 4.10) so
-    # attachment errors fire before gates errors.
     return (
         expanded,
         _effective_notes_by_id(effective, expanded_ids),
         _memory_emission(workflow, effective, expanded_ids),
         _collaboration_emission(workflow, effective, expanded, expanded_ids),
-        _gates_emission(workflow, effective, expanded, expanded_ids),
+        effective,
+        expanded_ids,
     )
 
 
-def compile_flow(
+def compile_flow(  # noqa: PLR0913, PLR0917 — the six public parameters are the step-4.11 contract
     pipeline_path: Path,
     flow_path: Path,
     workflow: WorkflowDocument | None = None,
     root_dir: str | None = None,
     project_name: str | None = None,
+    global_agent: str | None = None,
 ) -> tuple[PipelineDocument, FlowDocument]:
     """Compile a goga DSL pipeline-file into an afm flow-file, write it to ``flow_path``, and return both documents.
 
@@ -2544,6 +2681,16 @@ def compile_flow(
             ``None`` the description is unchanged (back-compat). The caller
             derives the value in-container via ``resolve_project_name``; the
             compiler performs no environment/subprocess reads.
+        global_agent: The caller-resolved effective global agent (the
+            workflow's global agent when present, otherwise the configured
+            pipeline agent), or ``None``. Caller-resolved — the compiler
+            performs no configuration reads and does not resolve the tier
+            again — and consumed ONLY by the pipeline prompt converter (the
+            middle tier of the chain ``effective stage agent →
+            ``global_agent`` → ``"claude"``); a workflow AI step keeps its
+            explicit-agent requirement and never reads this value. When
+            ``None`` a pipeline prompt step with no effective stage agent
+            falls to AFM's default ``claude``.
 
     Returns:
         A ``(PipelineDocument, FlowDocument)`` documents tuple. The
@@ -2568,10 +2715,13 @@ def compile_flow(
         compiled stages (the input ``roles`` field translated to the output
         ``agents`` field; ``depends_on`` position-derived for PHASES,
         pass-through for STAGES; attachments assembled into the canonical
-        ``assistants`` slot after ``memory_use``; stage gates compiled into
-        the ``FlowVerify`` gate and assembled into the canonical ``verify``
-        slot after ``assistants`` — a stage without a gate carries no
-        ``verify`` key, so gate-free workflows compile byte-identically).
+        ``assistants`` slot after ``memory_use``; the stage's COMBINED check
+        list compiled into the ``FlowVerify`` gate and assembled into the
+        canonical ``verify`` slot after ``assistants`` — the pipeline stage's
+        own typed ``gates`` first in authored order, then the effective
+        workflow gates in authored order, concatenated never merged; a stage
+        without a gate carries no ``verify`` key, so gate-free pipelines
+        compile byte-identically).
 
     Raises:
         StructuralError: On a structural defect in the DSL (propagated from
@@ -2603,7 +2753,10 @@ def compile_flow(
             planning-only stage — the workflow sites read
             ``workflow.<site>`` and the pipeline declaration sites read
             ``pipeline.<stage>``), or on any gates check of
-            step 4.11 (a gate on a script or planning-only stage).
+            step 4.11 (a gate on a script or planning-only stage — the
+            message names the bare stage id; a degenerate programmatic
+            pipeline gate step; a workflow gate step carrying both or
+            neither of ``script``/``agent``).
         FileNotFoundError: If ``pipeline_path`` does not exist or ``flow_path``'s
             parent is missing (propagated).
         PermissionError: If ``pipeline_path`` is unreadable (propagated).
@@ -2624,35 +2777,39 @@ def compile_flow(
 
     # The step sequence consumed for FlowStage assembly. When a workflow is
     # applied, this is a reconstructed (deep-copied + overridden + expanded)
-    # sequence plus the four companion maps: the per-final-id effective-notes
+    # sequence plus the companion maps: the per-final-id effective-notes
     # map (the source of each stage's ``buttons`` field), the memory emission
     # of step 4.9 (the compiled memory block plus the per-final-id memory
     # keys), the collaboration emission of step 4.10 (the compiled
     # collaboration block, the team list, and the per-final-id attachment
-    # entries), and the gates emission of step 4.11 (the per-final-id stage
-    # gates — all resolved by base name / final id so loop-expanded copies
-    # share them); the ORIGINAL `body` is preserved for PipelineDocument
-    # below. Workflow-less compiles carry an empty notes map, an empty memory
-    # emission, an empty gates map, and the identity id map — every step
-    # produces exactly itself, so the collaboration assembly walks the
-    # original sequence and the stage-body declarations attach without a
-    # workflow (SC1); with no declarations and no workflow collaboration the
-    # emission is data-empty and no ``buttons``/``reflect``/``memory_use``/
-    # ``assistants``/``verify`` key is assembled.
+    # entries), plus the effective override map and the base-name → produced
+    # ids map — the gates emission inputs; the ORIGINAL `body` is preserved
+    # for PipelineDocument below. Workflow-less compiles carry an empty notes
+    # map, an empty memory emission, an EMPTY effective map, and the identity
+    # id map — every step produces exactly itself, so the collaboration
+    # assembly walks the original sequence and the stage-body declarations
+    # attach without a workflow (SC1). The gates emission of step 4.11 runs
+    # ONCE after the branch — in BOTH paths — so a pipeline's own typed
+    # ``gates`` compile with or without a workflow (the pipeline checks are
+    # the baseline prefix; the effective workflow checks the extension
+    # suffix), and attachment errors of 4.10 still fire before gates errors.
     if workflow is not None:
         (
             reconstructed,
             notes_by_id,
             memory_emission,
             collaboration_emission,
-            verify_by_id,
+            effective,
+            expanded_ids,
         ) = _reconstruct_body(fmt, body, workflow)
     else:
         reconstructed, notes_by_id = list(body.steps), {}
         memory_emission = _MemoryEmission(block=None, keys_by_id={})
-        identity_ids = {step.name: [step.name] for step in reconstructed}
-        collaboration_emission = _collaboration_emission(None, {}, reconstructed, identity_ids)
-        verify_by_id = {}
+        effective: dict[str, WorkflowStage] = {}
+        expanded_ids = {step.name: [step.name] for step in reconstructed}
+        collaboration_emission = _collaboration_emission(None, {}, reconstructed, expanded_ids)
+
+    verify_by_id = _gates_emission(workflow, effective, reconstructed, expanded_ids, global_agent)
 
     stages: list[FlowStage] = []
 

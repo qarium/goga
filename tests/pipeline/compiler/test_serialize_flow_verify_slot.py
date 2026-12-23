@@ -10,12 +10,19 @@ container top level). Each step is rebuilt by ``_verify_step_repr`` in the
 fixed key order ``name, run xor command, timeout, prompt``; multi-line
 ``run``/``command``/``timeout``/``prompt`` strings wrap in
 ``_BlockLiteralScript``. A stage without a gate never enters the arm — no
-``verify`` key, byte-identical text.
+``verify`` key, byte-identical text. The gate's in-memory source boundary
+(``pipeline_step_count``/``workflow_stage_name``) is never serialized in
+either emission form.
 """
 
 from __future__ import annotations
 
-from goga.pipeline.compiler import FlowDocument, FlowStage, FlowVerify, FlowVerifyStep, serialize_flow
+from pathlib import Path
+
+import pytest
+import yaml
+from goga.pipeline.compiler import FlowDocument, FlowStage, FlowVerify, FlowVerifyStep, compile_flow, serialize_flow
+from goga.pipeline.workflow import parse_workflow
 
 
 def _stage_with(fields: dict[str, object]) -> FlowStage:
@@ -29,6 +36,23 @@ def _stage_with(fields: dict[str, object]) -> FlowStage:
 def _doc(stage: FlowStage) -> FlowDocument:
     """Build a minimal single-stage ``FlowDocument`` around the given stage."""
     return FlowDocument(name="n", description="d", stages=[stage])
+
+
+# A single gated build stage — the pipeline prefix of the mixed-gate test.
+_GATED_PIPELINE = (
+    "name: demo\n"
+    "description: Demo pipeline\n"
+    "---\n"
+    "build:\n"
+    "  title: Build\n"
+    "  prompt: Make\n"
+    "  gates:\n"
+    "    - name: base\n"
+    "      script: make check\n"
+)
+
+# The workflow suffix — one workflow gate step on the same stage.
+_WF_SUFFIX = "stages:\n  build:\n    gates:\n      - name: wf\n        script: make verify\n"
 
 
 class TestSerializeFlowVerifyListForm:
@@ -175,3 +199,42 @@ class TestSerializeFlowVerifyOmission:
 
         assert text == expected
         assert "verify" not in text
+
+
+class TestSerializeFlowVerifyBoundaryNeverSerialized:
+    """The source boundary is in-memory only — never serialized in either emission form."""
+
+    @pytest.mark.parametrize(
+        ("settings_block", "container"),
+        [
+            pytest.param("", False, id="no-settings-list-form"),
+            pytest.param("gates:\n  max_iterations: 3\n", True, id="settings-container-form"),
+        ],
+    )
+    def test_boundary_never_serialized_both_forms(
+        self,
+        tmp_path: Path,
+        settings_block: str,
+        container: bool,
+    ) -> None:
+        """A mixed gate records the boundary in memory; neither metadata name reaches the text."""
+        pipeline_path = tmp_path / "pipeline.yml"
+        pipeline_path.write_text(_GATED_PIPELINE)
+        flow_path = tmp_path / "flow.yml"
+        workflow = parse_workflow(settings_block + _WF_SUFFIX)
+
+        _pipeline_doc, flow_doc = compile_flow(pipeline_path, flow_path, workflow=workflow)
+        text = flow_path.read_text()
+
+        verify = flow_doc.stages[0].fields["verify"]
+        assert verify.pipeline_step_count == 1
+        assert verify.workflow_stage_name == "build"
+
+        assert "pipeline_step_count" not in text
+        assert "workflow_stage_name" not in text
+
+        serialized_verify = yaml.safe_load(text)["stages"][0]["verify"]
+        if container:
+            assert list(serialized_verify) == ["steps", "max_failures"]
+        else:
+            assert isinstance(serialized_verify, list)

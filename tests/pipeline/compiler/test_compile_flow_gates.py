@@ -1,54 +1,76 @@
 """Contract and logic tests for the ``compile_flow`` gates emission (step 4.11).
 
-Covers the gates half of the compiler: when the supplied workflow authors
-per-stage check steps, ``compile_flow`` translates them into the engine's
-stage-completion gate — the ``verify`` field of the flow-file —
+Covers the gates half of the compiler: the stage's COMBINED check list —
+the pipeline stage's own typed ``gates`` (the baseline prefix, parsed by
+``parse_dsl`` pass 4b) followed by the effective workflow stage gates (the
+extension suffix) in authored order, concatenated never merged — is
+translated into the engine's stage-completion gate, the ``verify`` field of
+the flow-file —
 
-- one ``FlowVerifyStep`` per authored ``WorkflowGateStep``, in authored
-  order: ``script`` → ``run`` with the timeout materialized to ``1h`` when
-  not authored; ``agent`` → ``command`` composed agent-aware — the ``claude``
-  agent composes the bare alias ``claude`` (the engine withholds the author's
-  Claude credentials from any AI verifier whose command is not exactly
-  ``claude``), every other agent composes the in-container wrapper path (no
-  agent-name existence check, no host-side resolution);
-  ``name``/``prompt``/an authored ``timeout`` carried verbatim; an AI step
-  materializes no timeout default;
-- the settings ride only on gated stages and only when the workflow-level
-  ``gates`` block authored any key (``patience`` → ``review_patience``,
-  ``max_iterations`` → ``max_failures``, ``fresh_correction`` unchanged) —
-  with no settings block authored the verify value is the list form;
-- the settings block without per-stage steps is inert (no verify key
+- one ``FlowVerifyStep`` per authored workflow ``WorkflowGateStep``, in
+  authored order: ``script`` → ``run`` with the timeout materialized to
+  ``1h`` when not authored; ``agent`` → ``command`` composed agent-aware —
+  the ``claude`` agent composes the bare alias ``claude`` (the engine
+  withholds the author's Claude credentials from any AI verifier whose
+  command is not exactly ``claude``), every other agent composes the
+  in-container wrapper path (no agent-name existence check, no host-side
+  resolution); ``name``/``prompt``/an authored ``timeout`` carried
+  verbatim; an AI step materializes no timeout default;
+- one ``FlowVerifyStep`` per typed pipeline ``PipelineGateStep``, in
+  authored order, BEFORE the workflow steps: ``script`` → ``run`` with the
+  fixed pipeline-script default ``timeout: 1h``; ``prompt`` → ``command``
+  composed agent-aware along the chain ``effective stage agent →
+  ``global_agent`` → ``claude`` — the resolved ``claude`` composes the bare
+  alias, every other value (including an accepted empty string) the wrapper
+  path — with NO timeout. ``global_agent`` is caller-resolved and backs
+  pipeline prompt checks only; a workflow AI step keeps its explicit-agent
+  requirement;
+- the source boundary rides on the gate in memory only:
+  ``pipeline_step_count`` is the pipeline prefix length (the workflow check
+  at authored index ``i`` occupies compiled index ``pipeline_step_count +
+  i``) and ``workflow_stage_name`` is the base stage id exactly when a
+  workflow stage contributed steps — never serialized;
+- the settings ride on every stage with a nonempty combined list (including
+  a pipeline-only stage) and only when the workflow-level ``gates`` block
+  authored any key (``patience`` → ``review_patience``, ``max_iterations``
+  → ``max_failures``, ``fresh_correction`` unchanged) — with no settings
+  block authored the verify value is the list form;
+- the settings block without effective steps is inert (no verify key
   anywhere, no error);
 - the ``verify`` key occupies the canonical fields slot after ``assistants``
   and is uniform across every loop-expanded copy (the same gate object
-  mapped onto every produced id);
+  mapped onto every produced id — loop copies carry the combined list too);
 - gates on a script stage and on a planning-only stage (translated agents
-  exactly ``["planning"]``) are strict pre-run errors naming the stage —
-  checked once per stage name on the original, after skip removal (the
-  gates of a skipped stage drop silently);
-- a check step carrying both or neither of ``script``/``agent``, or
-  carrying ``prompt`` alongside ``script``, fails the compile with the
-  parser's message — authored files hit the parser's own checks first, but
-  a programmatic workflow (the tool-contribution path bypasses
-  ``parse_workflow``) can reach the compiler with a degenerate step, and
-  the guard fires instead of composing a ``None``-agent wrapper path or
-  emitting a ``run``+``prompt`` step the engine rejects at load;
+  exactly ``["planning"]``) are strict pre-run errors naming the stage
+  SOURCE-NEUTRALLY (the bare stage id — a pipeline-only gate must fail with
+  ``workflow=None`` too) — checked once per stage name on the original,
+  after skip removal (the gates of a skipped stage drop silently);
+- a degenerate check step fails the compile with the parser's message —
+  authored files hit the parser's own checks first, but a programmatic
+  model (the tool-contribution path bypasses ``parse_workflow`` /
+  ``parse_dsl``) can reach the compiler with a degenerate step (a workflow
+  step with both/neither of ``script``/``agent``, or a pipeline step with a
+  degenerate payload), and the guard fires instead of composing a
+  ``None``-agent wrapper path or emitting a ``run``+``prompt`` step the
+  engine rejects at load;
 - an empty gates list equals absence — authored emptiness normalizes at
-  parse, and an empty programmatic list (a tool contribution carries it
-  verbatim through the overlay merge) emits no verify key and fires no
-  body check;
+  parse on BOTH sources, and an empty programmatic list (a tool
+  contribution carries it verbatim through the overlay merge) emits no
+  verify key and cannot clear the other source's checks;
 - a stage failing both an attachment check (4.10) and a gates check (4.11)
-  reports the attachment error — the emission order is deterministic;
+  reports the attachment error — the emission order is deterministic (the
+  single gates call runs after the branch);
 - an authoring ``gates`` key and a raw ``verify`` key in a stage body
   (pipeline-file stage OR embedded extend-stage body) are strict compile
-  errors — ``verify`` is a compiled-only key, authored through
-  ``workflow.stages``;
-- a gate-free workflow compiles byte-identically (no verify key anywhere);
+  errors — typed gates are legal on original stages only;
+- an extend-stage authors its own workflow gates — no pipeline-gate
+  inheritance;
+- a gate-free pipeline compiles byte-identically (no verify key anywhere);
 - the effective-override merge passes the stages-block gates explicitly —
   a stage carrying BOTH an extend-entry and a stages-block entry keeps its
   gate;
 - output-side only — the source bodies and the ``PipelineDocument`` mirror
-  stay untouched.
+  stay untouched (the mirror keeps the typed source gates).
 """
 
 from __future__ import annotations
@@ -58,11 +80,15 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 from goga.pipeline.compiler import (
     FlowVerify,
+    FlowVerifyStep,
     PipelineDocument,
+    PipelineGateStep,
     StructuralError,
     compile_flow,
+    parse_dsl,
 )
 from goga.pipeline.compiler.compile_flow import (
     _CANONICAL_KEY_ORDER,
@@ -70,6 +96,7 @@ from goga.pipeline.compiler.compile_flow import (
     _canonical_fields,
     _effective_overrides,
     _gates_emission,
+    _verify_step_from_pipeline,
 )
 from goga.pipeline.workflow import (
     WorkflowDocument,
@@ -94,6 +121,34 @@ _BASE_STAGES = (
     "review:\n"
     "  title: Review\n"
     "  prompt: Check\n"
+)
+
+# Single gated build stage (STAGES format) — the pipeline prefix of the
+# combined-list tests: one typed pipeline gate ``base``/``make check``.
+_GATED_BUILD_STAGES = (
+    "name: demo\n"
+    "description: Demo pipeline\n"
+    "---\n"
+    "build:\n"
+    "  title: Build\n"
+    "  prompt: Make\n"
+    "  gates:\n"
+    "    - name: base\n"
+    "      script: make check\n"
+)
+
+# The same stage in the PHASES list format — the loop-copy boundary test
+# pins format-agnosticism.
+_GATED_BUILD_PHASES = (
+    "name: demo\n"
+    "description: Demo pipeline\n"
+    "---\n"
+    "- name: build\n"
+    "  title: Build\n"
+    "  prompt: Make\n"
+    "  gates:\n"
+    "    - name: base\n"
+    "      script: make check\n"
 )
 
 # Repeatable base — the byte-identical golden rides the repeat block so the
@@ -162,23 +217,26 @@ def _compile(
     tmp_path: Path,
     pipeline_text: str,
     workflow_text: str | None = None,
+    global_agent: str | None = None,
+    workflow_doc: WorkflowDocument | None = None,
 ) -> tuple[PipelineDocument, object, str]:
     """Write the pipeline (and optional workflow), compile, return documents + text.
 
     Mirrors the ``_compile`` helper of ``test_compile_flow_memory.py``; the
     gates tests assert on the serialized text and on the returned
-    ``FlowDocument`` stages.
+    ``FlowDocument`` stages. ``workflow_doc`` (a programmatic model,
+    bypassing ``parse_workflow``) wins over ``workflow_text``.
     """
     pipeline_path = tmp_path / "pipeline.yml"
     pipeline_path.write_text(pipeline_text)
     flow_path = tmp_path / "flow.yml"
 
-    workflow = None
+    workflow = workflow_doc
 
-    if workflow_text is not None:
+    if workflow is None and workflow_text is not None:
         workflow = parse_workflow(workflow_text)
 
-    pipeline_doc, flow_doc = compile_flow(pipeline_path, flow_path, workflow=workflow)
+    pipeline_doc, flow_doc = compile_flow(pipeline_path, flow_path, workflow=workflow, global_agent=global_agent)
 
     return pipeline_doc, flow_doc, flow_path.read_text()
 
@@ -186,11 +244,27 @@ def _compile(
 class TestCompileFlowGatesContract:
     """Contract tests — the gates surface declared by the compiler CODEMANIFEST."""
 
-    def test_compile_flow_signature_unchanged_no_gates_parameter(self) -> None:
-        """``compile_flow`` keeps its five parameters — gates travel inside ``WorkflowDocument``."""
-        parameters = list(inspect.signature(compile_flow).parameters)
+    def test_compile_flow_signature_gains_global_agent(self) -> None:
+        """``compile_flow`` gains the trailing ``global_agent`` parameter (default ``None``).
 
-        assert parameters == ["pipeline_path", "flow_path", "workflow", "root_dir", "project_name"]
+        The public parameter list becomes ``pipeline_path, flow_path, workflow,
+        root_dir, project_name, global_agent`` — the caller-resolved effective
+        global agent, consumed only by the pipeline prompt converter.
+        """
+        signature = inspect.signature(compile_flow)
+
+        assert list(signature.parameters) == [
+            "pipeline_path",
+            "flow_path",
+            "workflow",
+            "root_dir",
+            "project_name",
+            "global_agent",
+        ]
+        for name in ("workflow", "root_dir", "project_name", "global_agent"):
+            assert signature.parameters[name].default is None
+        assert signature.parameters["pipeline_path"].default is inspect.Parameter.empty
+        assert signature.parameters["flow_path"].default is inspect.Parameter.empty
 
     def test_gates_helpers_not_on_facade(self) -> None:
         """``_gates_emission`` & co. are module-internal, not facade names."""
@@ -377,6 +451,281 @@ class TestCompileFlowGatesEmission:
         assert "verify:\n" in text
         assert flow_doc.stages[0].fields["verify"].steps[0].run == "make all"
 
+    def test_pipeline_only_gates_compile_verify_in_order(self, tmp_path: Path) -> None:
+        """A workflow-less compile emits the typed pipeline gates as the verify steps, in authored order.
+
+        The pipeline checks are the baseline: a script step emits ``run``
+        with the materialized ``1h`` timeout, a prompt step composes the bare
+        ``claude`` alias (no agent tiers supplied). The original parsed step
+        retains both typed source gates and carries no compiled verify.
+        """
+        pipeline_text = (
+            "name: demo\n"
+            "description: Demo pipeline\n"
+            "---\n"
+            "build:\n"
+            "  title: Build\n"
+            "  prompt: Make\n"
+            "  gates:\n"
+            "    - name: tests\n"
+            "      script: pytest -q\n"
+            "    - name: review\n"
+            "      prompt: Review the change.\n"
+        )
+        pipeline_doc, flow_doc, text = _compile(tmp_path, pipeline_text)
+
+        build_stage = next(stage for stage in flow_doc.stages if stage.id == "build")
+        verify = build_stage.fields["verify"]
+
+        assert verify.steps == [
+            FlowVerifyStep(name="tests", run="pytest -q", timeout="1h"),
+            FlowVerifyStep(name="review", command="claude", prompt="Review the change."),
+        ]
+        assert yaml.safe_load(text)["stages"][0]["verify"] == [
+            {"name": "tests", "run": "pytest -q", "timeout": "1h"},
+            {"name": "review", "command": "claude", "prompt": "Review the change."},
+        ]
+
+        build_step = next(step for step in pipeline_doc.body.steps if step.name == "build")
+        assert build_step.gates == [
+            PipelineGateStep(name="tests", script="pytest -q"),
+            PipelineGateStep(name="review", prompt="Review the change."),
+        ]
+        assert "verify" not in build_step.body
+
+    def test_combined_gates_pipeline_first_workflow_second(self, tmp_path: Path) -> None:
+        """The combined list keeps the authored order — pipeline checks first, workflow checks second."""
+        workflow_text = "stages:\n  build:\n    gates:\n      - name: wf\n        script: make verify\n"
+        _pipeline_doc, flow_doc, text = _compile(tmp_path, _GATED_BUILD_STAGES, workflow_text)
+
+        build_stage = next(stage for stage in flow_doc.stages if stage.id == "build")
+        verify = build_stage.fields["verify"]
+
+        assert [(g.name, g.run) for g in verify.steps] == [("base", "make check"), ("wf", "make verify")]
+        assert verify.pipeline_step_count == 1
+        assert verify.workflow_stage_name == "build"
+        assert yaml.safe_load(text)["stages"][0]["verify"] == [
+            {"name": "base", "run": "make check", "timeout": "1h"},
+            {"name": "wf", "run": "make verify", "timeout": "1h"},
+        ]
+
+    def test_duplicate_names_remain_independent(self, tmp_path: Path) -> None:
+        """Equal check labels stay independent entries — concatenated, never merged by name."""
+        pipeline_text = (
+            "name: demo\n"
+            "description: Demo pipeline\n"
+            "---\n"
+            "build:\n"
+            "  title: Build\n"
+            "  prompt: Make\n"
+            "  gates:\n"
+            "    - name: checks\n"
+            "      script: make check\n"
+        )
+        workflow_text = (
+            "stages:\n"
+            "  build:\n"
+            "    gates:\n"
+            "      - name: checks\n"
+            "        script: make verify\n"
+            "      - name: checks\n"
+            "        script: make lint\n"
+        )
+        _pipeline_doc, flow_doc, _text = _compile(tmp_path, pipeline_text, workflow_text)
+
+        verify = flow_doc.stages[0].fields["verify"]
+
+        assert [(g.name, g.run) for g in verify.steps] == [
+            ("checks", "make check"),
+            ("checks", "make verify"),
+            ("checks", "make lint"),
+        ]
+        assert verify.pipeline_step_count == 1
+
+    @pytest.mark.parametrize(
+        ("stage_agent", "global_agent", "command", "workflow_text"),
+        [
+            pytest.param(
+                "reviewer",
+                "coder",
+                "/home/goga/bin/reviewer-as-claude.sh",
+                "stages:\n  build:\n    agent: reviewer\n",
+                id="stage-agent-first-tier",
+            ),
+            pytest.param(
+                None,
+                "coder",
+                "/home/goga/bin/coder-as-claude.sh",
+                None,
+                id="global-agent-second-tier",
+            ),
+            pytest.param(
+                None,
+                None,
+                "claude",
+                None,
+                id="claude-fallback-tier",
+            ),
+            pytest.param(
+                "",
+                "coder",
+                "/home/goga/bin/-as-claude.sh",
+                "stages:\n  build:\n    agent: ''\n",
+                id="empty-stage-agent-is-a-value",
+            ),
+        ],
+    )
+    def test_pipeline_prompt_gate_agent_resolution_chain(
+        self,
+        tmp_path: Path,
+        stage_agent: str | None,
+        global_agent: str | None,
+        command: str,
+        workflow_text: str | None,
+    ) -> None:
+        """A pipeline prompt gate resolves its agent along the chain stage agent → global_agent → claude.
+
+        The first non-``None`` tier wins (an accepted empty string IS a
+        value and composes the wrapper path verbatim); the prompt form is
+        timeout-free — no timeout key reaches the emitted mapping.
+        """
+        pipeline_text = (
+            "name: demo\n"
+            "description: Demo pipeline\n"
+            "---\n"
+            "build:\n"
+            "  title: Build\n"
+            "  prompt: Make\n"
+            "  gates:\n"
+            "    - name: review\n"
+            "      prompt: Review the change.\n"
+        )
+        _pipeline_doc, flow_doc, text = _compile(tmp_path, pipeline_text, workflow_text, global_agent=global_agent)
+
+        build_stage = next(stage for stage in flow_doc.stages if stage.id == "build")
+        verify = build_stage.fields["verify"]
+
+        assert verify.steps == [FlowVerifyStep(name="review", command=command, prompt="Review the change.")]
+        serialized_verify = yaml.safe_load(text)["stages"][0]["verify"]
+        assert "timeout" not in serialized_verify[0]
+
+    def test_extend_stage_authors_own_workflow_gates_no_pipeline_inheritance(self, tmp_path: Path) -> None:
+        """An extend-stage authors its own workflow gates — no pipeline-gate inheritance.
+
+        The extend-step is constructed with ``gates=None``: harden's checks
+        come only from the workflow entry under its own name (prefix 0,
+        source ``harden``), while build keeps only its pipeline prefix
+        (source ``None`` — no workflow stage entry under ``build``).
+        """
+        workflow_text = (
+            "extend:\n"
+            "  harden:\n"
+            "    after:\n"
+            "      - build\n"
+            "    title: Harden\n"
+            "stages:\n"
+            "  harden:\n"
+            "    gates:\n"
+            "      - name: g\n"
+            "        script: 'true'\n"
+        )
+        pipeline_doc, flow_doc, _text = _compile(tmp_path, _GATED_BUILD_STAGES, workflow_text)
+
+        assert [s.name for s in pipeline_doc.body.steps] == ["build"]
+
+        build_stage = next(stage for stage in flow_doc.stages if stage.id == "build")
+        harden_stage = next(stage for stage in flow_doc.stages if stage.id == "harden")
+
+        build_verify = build_stage.fields["verify"]
+        assert [(g.name, g.run) for g in build_verify.steps] == [("base", "make check")]
+        assert build_verify.pipeline_step_count == 1
+        assert build_verify.workflow_stage_name is None
+
+        harden_verify = harden_stage.fields["verify"]
+        assert [(g.name, g.run) for g in harden_verify.steps] == [("g", "true")]
+        assert harden_verify.pipeline_step_count == 0
+        assert harden_verify.workflow_stage_name == "harden"
+
+        assert harden_stage.depends_on == ["build"]
+
+    def test_settings_apply_to_pipeline_only_gates(self, tmp_path: Path) -> None:
+        """The workflow-level settings block applies to a stage with pipeline checks only."""
+        workflow_text = "gates:\n  patience: 0\n  max_iterations: 3\n  fresh_correction: false\n"
+        _pipeline_doc, flow_doc, text = _compile(tmp_path, _GATED_BUILD_STAGES, workflow_text)
+
+        build_stage = next(stage for stage in flow_doc.stages if stage.id == "build")
+        verify = build_stage.fields["verify"]
+
+        serialized_verify = yaml.safe_load(text)["stages"][0]["verify"]
+        assert list(serialized_verify) == ["steps", "max_failures", "review_patience", "fresh_correction"]
+        assert serialized_verify["max_failures"] == 3
+        assert serialized_verify["review_patience"] == 0
+        assert serialized_verify["fresh_correction"] is False
+        assert verify.fresh_correction is False
+
+    @pytest.mark.parametrize(
+        ("pipeline_text", "fmt_id"),
+        [
+            pytest.param(_GATED_BUILD_STAGES, "stages", id="stages-format"),
+            pytest.param(_GATED_BUILD_PHASES, "phases", id="phases-format"),
+        ],
+    )
+    def test_loop_copies_carry_combined_gate_and_boundary(
+        self,
+        tmp_path: Path,
+        pipeline_text: str,
+        fmt_id: str,
+    ) -> None:
+        """Every loop-expanded copy carries the combined check list and the same boundary."""
+        workflow_text = "stages:\n  build:\n    loop: 2\n    gates:\n      - name: wf\n        script: make verify\n"
+        _pipeline_doc, flow_doc, _text = _compile(tmp_path, pipeline_text, workflow_text)
+
+        assert [s.id for s in flow_doc.stages] == ["build-1", "build-2"]
+        assert flow_doc.stages[1].depends_on == ["build-1"]
+
+        for stage in flow_doc.stages:
+            verify = stage.fields["verify"]
+            assert [(g.name, g.run) for g in verify.steps] == [("base", "make check"), ("wf", "make verify")]
+            assert verify.pipeline_step_count == 1
+            assert verify.workflow_stage_name == "build"
+
+    def test_gate_free_pipeline_compiles_byte_identical(self, tmp_path: Path) -> None:
+        """A gate-free pipeline compiles byte-identically — the golden survives the combined emission."""
+        pipeline_path = tmp_path / "pipeline.yml"
+        pipeline_path.write_text(_BASE_STAGES_REPEATABLE)
+        flow_path = tmp_path / "flow.yml"
+
+        pipeline_doc, flow_doc = compile_flow(
+            pipeline_path,
+            flow_path,
+            workflow=parse_workflow(_GATE_FREE_WORKFLOW),
+        )
+
+        assert flow_path.read_bytes() == _GATE_FREE_GOLDEN.encode()
+        assert all("verify" not in stage.fields for stage in flow_doc.stages)
+        assert all(step.gates is None for step in pipeline_doc.body.steps)
+
+    def test_global_agent_claude_composes_bare_alias(self, tmp_path: Path) -> None:
+        """A ``global_agent`` of ``claude`` composes the bare alias for a pipeline prompt gate."""
+        pipeline_text = (
+            "name: demo\n"
+            "description: Demo pipeline\n"
+            "---\n"
+            "build:\n"
+            "  title: Build\n"
+            "  prompt: Make\n"
+            "  gates:\n"
+            "    - name: review\n"
+            "      prompt: Review\n"
+        )
+        _pipeline_doc, flow_doc, text = _compile(tmp_path, pipeline_text, global_agent="claude")
+
+        build_stage = next(stage for stage in flow_doc.stages if stage.id == "build")
+        verify = build_stage.fields["verify"]
+
+        assert verify.steps == [FlowVerifyStep(name="review", command="claude", prompt="Review")]
+        assert yaml.safe_load(text)["stages"][0]["verify"][0]["command"] == "claude"
+
 
 class TestCompileFlowGatesRejections:
     """Step 4.11 — the gates cross-reference checks over the working body."""
@@ -388,7 +737,7 @@ class TestCompileFlowGatesRejections:
 
         with pytest.raises(
             StructuralError,
-            match=re.escape("gates are forbidden on a script stage in workflow.stages.s"),
+            match=re.escape("gates are forbidden on a script stage in s"),
         ):
             _compile(tmp_path, pipeline_text, workflow_text)
 
@@ -406,7 +755,7 @@ class TestCompileFlowGatesRejections:
 
         with pytest.raises(
             StructuralError,
-            match=re.escape("gates are forbidden on a planning-only stage in workflow.stages.p"),
+            match=re.escape("gates are forbidden on a planning-only stage in p"),
         ):
             _compile(tmp_path, pipeline_text, workflow_text)
 
@@ -519,8 +868,9 @@ class TestCompileFlowGatesRejections:
         """A stage failing both 4.10 and 4.11 reports the attachment error — deterministic order.
 
         The reconstruction tuple evaluates the attachments emission before
-        the gates emission, so a script stage carrying both an assistant
-        attachment and a gate fails with the attachment message.
+        the gates emission (the single gates call runs after the branch), so
+        a script stage carrying both an assistant attachment and a gate
+        fails with the attachment message.
         """
         pipeline_text = "name: T\ndescription: T\n---\ns:\n  title: S\n  script: make check\n"
         workflow_text = (
@@ -540,6 +890,160 @@ class TestCompileFlowGatesRejections:
             match=re.escape("assistant is forbidden on a script stage in workflow.stages.s: helper"),
         ):
             _compile(tmp_path, pipeline_text, workflow_text)
+
+    def test_gates_on_script_stage_rejected_pipeline_only(self, tmp_path: Path) -> None:
+        """A pipeline gate on a script stage fails with ``workflow=None`` too — the message is source-neutral."""
+        pipeline_text = (
+            "name: demo\n"
+            "description: Demo pipeline\n"
+            "---\n"
+            "build:\n"
+            "  title: Build\n"
+            "  script: make all\n"
+            "  gates:\n"
+            "    - name: base\n"
+            "      script: make check\n"
+        )
+        pipeline_path = tmp_path / "pipeline.yml"
+        pipeline_path.write_text(pipeline_text)
+        flow_path = tmp_path / "flow.yml"
+
+        with pytest.raises(
+            StructuralError,
+            match=re.escape("gates are forbidden on a script stage in build"),
+        ):
+            compile_flow(pipeline_path, flow_path)
+
+        assert not flow_path.exists()
+
+    @pytest.mark.parametrize(
+        "roles_line",
+        [
+            pytest.param("  roles: [planner]\n", id="alias-planner"),
+            pytest.param("  roles: [planning]\n", id="already-afm-planning"),
+        ],
+    )
+    def test_gates_on_planning_only_stage_rejected_combined(self, tmp_path: Path, roles_line: str) -> None:
+        """A combined gate list on a planning-only stage errors — the message is source-neutral."""
+        pipeline_text = (
+            "name: demo\n"
+            "description: Demo pipeline\n"
+            "---\n"
+            "build:\n"
+            "  title: Build\n"
+            "  prompt: Make\n" + roles_line + "  gates:\n"
+            "    - name: base\n"
+            "      script: make check\n"
+        )
+        workflow_text = "stages:\n  build:\n    gates:\n      - name: wf\n        script: make verify\n"
+        pipeline_path = tmp_path / "pipeline.yml"
+        pipeline_path.write_text(pipeline_text)
+        flow_path = tmp_path / "flow.yml"
+
+        with pytest.raises(
+            StructuralError,
+            match=re.escape("gates are forbidden on a planning-only stage in build"),
+        ):
+            compile_flow(pipeline_path, flow_path, workflow=parse_workflow(workflow_text))
+
+        assert not flow_path.exists()
+
+    @pytest.mark.parametrize(
+        "values",
+        [
+            pytest.param({"script": ""}, id="empty-script"),
+            pytest.param({}, id="neither"),
+            pytest.param({"script": "", "prompt": "Review"}, id="both-empty-script"),
+            pytest.param({"script": "make check", "prompt": "Review"}, id="both"),
+            pytest.param({"prompt": 42}, id="non-str-prompt"),
+        ],
+    )
+    def test_defensive_rejection_of_degenerate_programmatic_pipeline_step(self, values: dict) -> None:
+        """A degenerate programmatic ``PipelineGateStep`` fails the pipeline-step conversion.
+
+        The parser enforces exclusivity and the string grammars on authored
+        files; the conversion re-checks both for a programmatic instance
+        (a tool contribution can construct one directly). Both/absent fail
+        the presence validation; an empty or non-str payload fails the
+        string validation — the same error path names the same site.
+        """
+        step = PipelineGateStep(name="g", **values)
+
+        with pytest.raises(
+            StructuralError,
+            match=re.escape("pipeline gate step must carry exactly one of script/prompt in stage build.gates[0]"),
+        ):
+            _verify_step_from_pipeline("build", 0, step, None, "claude")
+
+    def test_raw_gates_key_in_extend_body_rejected(self, tmp_path: Path) -> None:
+        """A raw ``gates`` key surviving into an extend-stage body is a compile error.
+
+        Typed gates are legal on ORIGINAL stages only (the parser extracts
+        them there); an extend body authors no gates — its checks come from
+        the workflow entry under its own name.
+        """
+        pipeline_path = tmp_path / "pipeline.yml"
+        pipeline_path.write_text(_GATED_BUILD_STAGES)
+        flow_path = tmp_path / "flow.yml"
+        workflow = WorkflowDocument(
+            extend={"harden": WorkflowExtendStage(after=["build"], body={"title": "Harden", "gates": []})},
+        )
+
+        with pytest.raises(
+            StructuralError,
+            match=re.escape("gates key is forbidden in stage body; use gates in workflow.stages"),
+        ):
+            compile_flow(pipeline_path, flow_path, workflow=workflow)
+
+        assert not flow_path.exists()
+
+    def test_raw_verify_key_still_forbidden(self, tmp_path: Path) -> None:
+        """A raw ``verify`` key stays in the verbatim body and the compile still rejects it.
+
+        The parse keeps the raw key in the step body verbatim (pass 4b
+        extracts only the typed ``gates``); the compiler's forbidden-key
+        check rejects it as a compiled-only key.
+        """
+        text = (
+            "name: demo\ndescription: Demo pipeline\n---\nbuild:\n  title: Build\n  prompt: Make\n  verify: make test\n"
+        )
+        pipeline_path = tmp_path / "pipeline.yml"
+        pipeline_path.write_text(text)
+        flow_path = tmp_path / "flow.yml"
+
+        _header, _fmt, body = parse_dsl(text)
+
+        assert body.steps[0].body["verify"] == "make test"
+
+        with pytest.raises(
+            StructuralError,
+            match=re.escape("verify key is forbidden in stage body; use gates in workflow.stages"),
+        ):
+            compile_flow(pipeline_path, flow_path)
+
+        assert not flow_path.exists()
+
+    def test_workflow_ai_gate_never_uses_global_agent(self, tmp_path: Path) -> None:
+        """A workflow AI gate without its own agent fails even when ``global_agent`` is supplied.
+
+        ``global_agent`` backs pipeline prompt checks only — a workflow AI
+        step keeps its explicit-agent requirement (the conversion guard fires
+        before any command composition).
+        """
+        pipeline_path = tmp_path / "pipeline.yml"
+        pipeline_path.write_text(_GATED_BUILD_STAGES)
+        flow_path = tmp_path / "flow.yml"
+        workflow = WorkflowDocument(
+            stages={"build": WorkflowStage(gates=[WorkflowGateStep(name="wf", prompt="Review")])},
+        )
+
+        with pytest.raises(
+            StructuralError,
+            match=re.escape("gates step must carry exactly one of script/agent in workflow.stages.build.gates[0]"),
+        ):
+            compile_flow(pipeline_path, flow_path, workflow=workflow, global_agent="reviewer")
+
+        assert not flow_path.exists()
 
 
 class TestCompileFlowGatesEdge:
@@ -646,6 +1150,92 @@ class TestCompileFlowGatesEdge:
         assert "verify:" in text
         assert "command: /home/goga/bin/codex-as-claude.sh" in text
         assert "verify" in x_stage.fields
+
+    def test_empty_pipeline_and_empty_workflow_lists_emit_no_verify(self, tmp_path: Path) -> None:
+        """An empty list on BOTH sources emits nothing — empty equals absence on each side."""
+        pipeline_text = (
+            "name: demo\ndescription: Demo pipeline\n---\nbuild:\n  title: Build\n  prompt: Make\n  gates: []\n"
+        )
+        workflow_text = "stages:\n  build:\n    gates: []\n"
+        pipeline_doc, flow_doc, text = _compile(tmp_path, pipeline_text, workflow_text)
+
+        assert pipeline_doc.body.steps[0].gates is None
+        assert "verify" not in flow_doc.stages[0].fields
+        assert "verify" not in text
+
+    @pytest.mark.parametrize(
+        ("pipeline_gates_block", "workflow_gates_block", "expected", "prefix"),
+        [
+            pytest.param(
+                "  gates: []\n",
+                "    gates:\n      - name: wf\n        script: make verify\n",
+                [("wf", "make verify")],
+                0,
+                id="pipeline-empty",
+            ),
+            pytest.param(
+                "  gates:\n    - name: base\n      script: make check\n",
+                "    gates: []\n",
+                [("base", "make check")],
+                1,
+                id="workflow-empty",
+            ),
+        ],
+    )
+    def test_empty_source_does_not_replace_other_gate_steps(
+        self,
+        tmp_path: Path,
+        pipeline_gates_block: str,
+        workflow_gates_block: str,
+        expected: list[tuple[str, str]],
+        prefix: int,
+    ) -> None:
+        """An empty list on one source cannot clear the other source's checks."""
+        pipeline_base = "name: demo\ndescription: Demo pipeline\n---\nbuild:\n  title: Build\n  prompt: Make\n"
+        pipeline_text = pipeline_base + pipeline_gates_block
+        workflow_text = "stages:\n  build:\n" + workflow_gates_block
+        _pipeline_doc, flow_doc, text = _compile(tmp_path, pipeline_text, workflow_text)
+
+        build_stage = flow_doc.stages[0]
+        verify = build_stage.fields["verify"]
+
+        assert [(g.name, g.run) for g in verify.steps] == expected
+        assert verify.pipeline_step_count == prefix
+        assert isinstance(yaml.safe_load(text)["stages"][0]["verify"], list)
+
+    def test_skipped_stage_gate_drops_silently(self, tmp_path: Path) -> None:
+        """A gated stage removed by skip drops its gate silently — no body check fires.
+
+        The contradiction (a gate on a script stage) is resolved by the
+        skip: the stage never reaches the emission, its dependents are
+        reconnected, and the original parsed step keeps its typed gate.
+        """
+        pipeline_text = (
+            "name: demo\n"
+            "description: Demo pipeline\n"
+            "---\n"
+            "build:\n"
+            "  title: Build\n"
+            "  script: make all\n"
+            "  gates:\n"
+            "    - name: base\n"
+            "      script: make check\n"
+            "ship:\n"
+            "  title: Ship\n"
+            "  depends_on:\n"
+            "    - build\n"
+        )
+        workflow_text = "stages:\n  build:\n    skip: true\n"
+        pipeline_doc, flow_doc, _text = _compile(tmp_path, pipeline_text, workflow_text)
+
+        assert [s.id for s in flow_doc.stages] == ["ship"]
+
+        ship_stage = flow_doc.stages[0]
+        assert "verify" not in ship_stage.fields
+        assert "build" not in (ship_stage.depends_on or [])
+
+        build_step = next(step for step in pipeline_doc.body.steps if step.name == "build")
+        assert build_step.gates == [PipelineGateStep(name="base", script="make check")]
 
 
 class TestCompileFlowGatesPlumbing:
