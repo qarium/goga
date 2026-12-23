@@ -723,8 +723,8 @@ and the extractor call sites. Covers the `parse_dsl` contract pass 4b in
 
 **CRITICAL: `CODEMANIFEST` files — read-only contract definitions. Do NOT modify them. If implementation does not match the contract, fix the implementation — never fix the contract.**
 
-- [ ] **Declaration**: declare Task 3 (parser gates grammar) being executed
-- [ ] **Contract tests** (positive — extend `tests/pipeline/compiler/test_parse_dsl.py`, new class `TestParseDslStageGates`; PARSE harness: feed the fixture text directly to `parse_dsl`). Expected to fail at this stage.
+- [x] **Declaration**: declare Task 3 (parser gates grammar) being executed
+- [x] **Contract tests** (positive — extend `tests/pipeline/compiler/test_parse_dsl.py`, new class `TestParseDslStageGates`; PARSE harness: feed the fixture text directly to `parse_dsl`). Expected to fail at this stage.
 
 Context — the standard fixture (verbatim from the design's general setup; both body formats):
 
@@ -776,24 +776,24 @@ above are normative for the tests (wording of the surrounding sentence is
 implementation freedom; the path and the distinguished condition are
 contractual).
 
-- [ ] **Contract tests (positive, from the design's test stack trace)**:
+- [x] **Contract tests (positive, from the design's test stack trace)**:
   - `test_stage_gates_parse_into_typed_steps_both_formats` — each fixture body format with gates `[{name: tests, script: pytest -q}, {name: review, prompt: Review the change.}]`; assertions: `fmt is BodyFormat.PHASES` / `BodyFormat.STAGES` respectively; `step.gates == [PipelineGateStep(name="tests", script="pytest -q"), PipelineGateStep(name="review", prompt="Review the change.")]`; `"gates" not in step.body`
   - `test_list_script_joins_with_newlines` — the base gate replaced with `{name: checks, script: [pytest tests/pipeline, ruff check .]}`; assertion: `step.gates == [PipelineGateStep(name="checks", script="pytest tests/pipeline\nruff check .")]`
   - `test_empty_gates_list_parses_to_none` — the build gates replaced with `[]` in each format; assertions: `step.gates is None`; `"gates" not in step.body`
-- [ ] **Code**: implement `_extract_step_gates(stage: str, item: dict[str, Any]) -> list[PipelineGateStep] | None` per the algorithm above; all errors through the existing `StructuralError` channel
-- [ ] **Code**: add `"gates"` to `_PHASE_STEP_KEYS` and `_STAGE_STEP_KEYS` (the body exclusion sets)
-- [ ] **Code**: call `_extract_step_gates` from `_extract_phase_step` and `_extract_stage_step` immediately after `_extract_step_assistants` (the 4a-before-4b ordering preserved — assistants errors precede gates errors for the same step); thread the result into the `PhaseStep`/`StageStep` constructors (`gates=…`)
-- [ ] **Existing-test update**: `tests/pipeline/compiler/test_compile_flow_gates.py::test_gates_and_verify_keys_forbidden_in_stage_body` — drop the `gates: []` parametrize case (now legal: the parser normalizes it to `None`, and the new normalization test covers it); keep the `verify` case
-- [ ] **REPL checkpoint**: in the REPL, run `parse_dsl` on each positive fixture and on 2–3 malformed inputs; observe the model and the exact error lines; hot-reload `parse_dsl` after each edit before re-evaluating; pin every observed error line into the parametrized table
-- [ ] **Interface verification**: `.venv/bin/python -m pytest tests/pipeline/compiler/test_parse_dsl.py -v` — positive tests pass
-- [ ] **Logic tests (negative — parametrized tables, `pytest.raises(StructuralError, match=re.escape(msg))`)**:
+- [x] **Code**: implement `_extract_step_gates(stage: str, item: dict[str, Any]) -> list[PipelineGateStep] | None` per the algorithm above; all errors through the existing `StructuralError` channel
+- [x] **Code**: add `"gates"` to `_PHASE_STEP_KEYS` and `_STAGE_STEP_KEYS` (the body exclusion sets)
+- [x] **Code**: call `_extract_step_gates` from `_extract_phase_step` and `_extract_stage_step` immediately after `_extract_step_assistants` (the 4a-before-4b ordering preserved — assistants errors precede gates errors for the same step); thread the result into the `PhaseStep`/`StageStep` constructors (`gates=…`)
+- [x] **Existing-test update**: `tests/pipeline/compiler/test_compile_flow_gates.py::test_gates_and_verify_keys_forbidden_in_stage_body` — drop the `gates: []` parametrize case (now legal: the parser normalizes it to `None`, and the new normalization test covers it); keep the `verify` case
+- [x] **REPL checkpoint**: in the REPL, run `parse_dsl` on each positive fixture and on 2–3 malformed inputs; observe the model and the exact error lines; hot-reload `parse_dsl` after each edit before re-evaluating; pin every observed error line into the parametrized table
+- [x] **Interface verification**: `.venv/bin/python -m pytest tests/pipeline/compiler/test_parse_dsl.py -v` — positive tests pass
+- [x] **Logic tests (negative — parametrized tables, `pytest.raises(StructuralError, match=re.escape(msg))`)**:
   - `test_non_list_gates_rejected` — the build gates value replaced with `null`, `"x"`, and `{a: 1}`; every case matches `^non-list gates in stage build\.gates$` (an authored `gates:`/`gates: null` is a present value that is not a list — rejected, not silenced)
   - `test_gate_item_grammar_rejected` — the design's full item-grammar table (parametrize one row per item; expected cause verbatim): `pytest` → non-mapping gate step; `{name: g, script: run, timeout: 1h}` / `{…, agent: x}` / `{…, env: {A: "1"}}` / `{…, typo: 1}` → unknown key (the message names the exact key and lists `name, script, prompt`); `{script: run}`, `{name: 3, …}`, `{name: "", …}`, `{name: " ", …}` → invalid gate name; `{name: g}`, `{name: g, script: run, prompt: Review}`, `{name: g, script: null, prompt: Review}` → exactly one of script/prompt; `{name: g, script: 42}`, `{name: g, script: ""}`, `{name: g, script: " "}`, `{name: g, script: null}` → invalid script; `{name: g, script: []}`, `{name: g, script: [run, ""]}`, `{name: g, script: [run, " "]}`, `{name: g, script: [run, 42]}` → invalid script list; `{name: g, prompt: 42}`, `{name: g, prompt: ""}`, `{name: g, prompt: " "}`, `{name: g, prompt: null}` → invalid prompt — every assertion contains `stage build.gates[0]` and the corresponding cause
-- [ ] **Logic tests (edge)**: a multi-line block-literal script payload (a single `str` with `"\n"`) carries verbatim; a whitespace-only payload is rejected while an accepted payload is never stripped; the raw `verify` key stays in the verbatim body (`parse_dsl(text)[2].steps[0].body["verify"] == "make test"` — the parse-side assertion of the design's `test_raw_verify_key_still_forbidden`); the boolean `assistants.<assistant>.gate` key is untouched (different validation path — existing suite green)
-- [ ] **Debugging**: `.venv/bin/python -m pytest tests/pipeline/compiler -x` — fix implementation code until all tests pass (do NOT fix test code)
-- [ ] **Contract re-verification**: the key-presence test (`in`) distinguishes an omitted key from an authored `null`; unknown/forbidden keys (`agent`, `env`, `timeout`, typos) land in the unknown-key message; general stage-body fields stay verbatim and unvalidated (the grammar is scoped to the `gates` key alone); the full parse suite stays green (gate-free pipelines parse identically)
-- [ ] **Lint**: `.venv/bin/python -m ruff check goga/ tests/` + `.venv/bin/python -m ruff format --check goga/pipeline/compiler/parse_dsl.py tests/pipeline/compiler/test_parse_dsl.py tests/pipeline/compiler/test_compile_flow_gates.py` — fix formatting, decompose if necessary
-- [ ] **Completion**: mark checkboxes complete
+- [x] **Logic tests (edge)**: a multi-line block-literal script payload (a single `str` with `"\n"`) carries verbatim; a whitespace-only payload is rejected while an accepted payload is never stripped; the raw `verify` key stays in the verbatim body (`parse_dsl(text)[2].steps[0].body["verify"] == "make test"` — the parse-side assertion of the design's `test_raw_verify_key_still_forbidden`); the boolean `assistants.<assistant>.gate` key is untouched (different validation path — existing suite green)
+- [x] **Debugging**: `.venv/bin/python -m pytest tests/pipeline/compiler -x` — fix implementation code until all tests pass (do NOT fix test code)
+- [x] **Contract re-verification**: the key-presence test (`in`) distinguishes an omitted key from an authored `null`; unknown/forbidden keys (`agent`, `env`, `timeout`, typos) land in the unknown-key message; general stage-body fields stay verbatim and unvalidated (the grammar is scoped to the `gates` key alone); the full parse suite stays green (gate-free pipelines parse identically)
+- [x] **Lint**: `.venv/bin/python -m ruff check goga/ tests/` + `.venv/bin/python -m ruff format --check goga/pipeline/compiler/parse_dsl.py tests/pipeline/compiler/test_parse_dsl.py tests/pipeline/compiler/test_compile_flow_gates.py` — fix formatting, decompose if necessary
+- [x] **Completion**: mark checkboxes complete
 
 ### Task 4: `FlowVerify` source boundary fields (TDD coding)
 

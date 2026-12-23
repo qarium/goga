@@ -414,11 +414,6 @@ class TestCompileFlowGatesRejections:
         ("stage_body", "message"),
         [
             pytest.param(
-                "  gates: []\n",
-                "gates key is forbidden in stage body; use gates in workflow.stages",
-                id="gates",
-            ),
-            pytest.param(
                 "  verify: make test\n",
                 "verify key is forbidden in stage body; use gates in workflow.stages",
                 id="verify",

@@ -20,6 +20,7 @@ from goga.pipeline.compiler import (
     BodyFormat,
     PhasesBody,
     PipelineAssistant,
+    PipelineGateStep,
     PipelineHeader,
     PipelineRoles,
     StagesBody,
@@ -653,6 +654,257 @@ class TestParseDslStageAssistants:
 
         assert body.steps[0].assistants is None
         assert "assistants" not in body.steps[0].body
+
+
+class TestParseDslStageGates:
+    """Contract and logic tests for the stage-body ``gates`` grammar extraction (step 4b).
+
+    A step body (both formats) may declare the stage's completion checks —
+    a list of gate steps carrying the restricted vocabulary ``name`` plus
+    exactly one of ``script``/``prompt``. ``parse_dsl`` extracts it into the
+    typed ``gates`` field (the verbatim body excludes the key) and enforces
+    the grammar at parse time: an authored empty list equals absence, a
+    non-list value is rejected (an authored ``null`` included), and every
+    entry is validated in authored order — non-mapping items, unknown keys
+    (``agent``/``env``/``timeout`` and typos all land there), invalid names,
+    the script/prompt exclusivity, and payload validity (emptiness detected
+    via ``str.strip()`` for validation only — an accepted payload is carried
+    verbatim, a list-form ``script`` joins with newlines). Assistants
+    errors (4a) precede gates errors (4b) for the same step.
+    """
+
+    @staticmethod
+    def _stages_text(stage_body: str) -> str:
+        """Build a STAGES-format pipeline text carrying one stage with ``stage_body``."""
+        return "name: demo\ndescription: Demo pipeline\n---\nbuild:\n  title: Build\n" + stage_body
+
+    @staticmethod
+    def _phases_text(stage_body: str) -> str:
+        """Build a PHASES-format pipeline text carrying one stage with ``stage_body``."""
+        return "name: demo\ndescription: Demo pipeline\n---\n- name: build\n  title: Build\n" + stage_body
+
+    def test_stage_gates_parse_into_typed_steps_both_formats(self) -> None:
+        """Authored gate entries parse into typed models in authored order; the body excludes the key."""
+        stage_body = (
+            "  gates:\n"
+            "    - name: tests\n"
+            "      script: pytest -q\n"
+            "    - name: review\n"
+            "      prompt: Review the change.\n"
+        )
+
+        _header, stages_fmt, stages_body = parse_dsl(self._stages_text(stage_body))
+        _header, phases_fmt, phases_body = parse_dsl(self._phases_text(stage_body))
+
+        expected = [
+            PipelineGateStep(name="tests", script="pytest -q"),
+            PipelineGateStep(name="review", prompt="Review the change."),
+        ]
+
+        assert stages_fmt is BodyFormat.STAGES
+        assert phases_fmt is BodyFormat.PHASES
+        assert stages_body.steps[0].gates == expected
+        assert phases_body.steps[0].gates == expected
+        assert "gates" not in stages_body.steps[0].body
+        assert "gates" not in phases_body.steps[0].body
+
+    def test_list_script_joins_with_newlines(self) -> None:
+        """A list-form ``script`` payload joins its items with newlines in authored order."""
+        stage_body = (
+            "  gates:\n    - name: checks\n      script:\n        - pytest tests/pipeline\n        - ruff check .\n"
+        )
+
+        _header, _fmt, body = parse_dsl(self._stages_text(stage_body))
+
+        assert body.steps[0].gates == [PipelineGateStep(name="checks", script="pytest tests/pipeline\nruff check .")]
+
+    def test_empty_gates_list_parses_to_none(self) -> None:
+        """An authored empty ``gates: []`` list equals absence — ``step.gates is None``."""
+        _header, _fmt, stages_body = parse_dsl(self._stages_text("  gates: []\n"))
+        _header, _fmt, phases_body = parse_dsl(self._phases_text("  gates: []\n"))
+
+        assert stages_body.steps[0].gates is None
+        assert phases_body.steps[0].gates is None
+        assert "gates" not in stages_body.steps[0].body
+        assert "gates" not in phases_body.steps[0].body
+
+    @pytest.mark.parametrize(
+        "gates_value",
+        [
+            pytest.param("null", id="authored-null"),
+            pytest.param('"x"', id="scalar-str"),
+            pytest.param("{a: 1}", id="map"),
+        ],
+    )
+    def test_non_list_gates_rejected(self, gates_value: str) -> None:
+        """A present ``gates`` value that is not a list is rejected — not silenced (authored ``null`` included)."""
+        text = self._stages_text(f"  gates: {gates_value}\n")
+
+        with pytest.raises(StructuralError, match=r"^non-list gates in stage build\.gates$"):
+            parse_dsl(text)
+
+    @pytest.mark.parametrize(
+        ("entry_literal", "expected"),
+        [
+            pytest.param("pytest", "non-mapping gate step in stage build.gates[0]", id="non-mapping"),
+            pytest.param(
+                "{name: g, script: run, timeout: 1h}",
+                "unknown key in stage build.gates[0]: timeout; valid keys: name, script, prompt",
+                id="unknown-timeout",
+            ),
+            pytest.param(
+                "{name: g, agent: x}",
+                "unknown key in stage build.gates[0]: agent; valid keys: name, script, prompt",
+                id="unknown-agent",
+            ),
+            pytest.param(
+                "{name: g, env: {A: '1'}}",
+                "unknown key in stage build.gates[0]: env; valid keys: name, script, prompt",
+                id="unknown-env",
+            ),
+            pytest.param(
+                "{name: g, typo: 1}",
+                "unknown key in stage build.gates[0]: typo; valid keys: name, script, prompt",
+                id="unknown-typo",
+            ),
+            pytest.param("{script: run}", "invalid gate name in stage build.gates[0]", id="name-missing"),
+            pytest.param("{name: 3, script: run}", "invalid gate name in stage build.gates[0]", id="name-int"),
+            pytest.param("{name: '', script: run}", "invalid gate name in stage build.gates[0]", id="name-empty"),
+            pytest.param("{name: ' ', script: run}", "invalid gate name in stage build.gates[0]", id="name-blank"),
+            pytest.param(
+                "{name: g}",
+                "gate step must carry exactly one of script/prompt in stage build.gates[0]",
+                id="neither-payload",
+            ),
+            pytest.param(
+                "{name: g, script: run, prompt: Review}",
+                "gate step must carry exactly one of script/prompt in stage build.gates[0]",
+                id="both-payloads",
+            ),
+            pytest.param(
+                "{name: g, script: null, prompt: Review}",
+                "gate step must carry exactly one of script/prompt in stage build.gates[0]",
+                id="null-script-with-prompt",
+            ),
+            pytest.param("{name: g, script: 42}", "invalid script in stage build.gates[0]", id="script-int"),
+            pytest.param("{name: g, script: ''}", "invalid script in stage build.gates[0]", id="script-empty"),
+            pytest.param("{name: g, script: ' '}", "invalid script in stage build.gates[0]", id="script-blank"),
+            pytest.param("{name: g, script: null}", "invalid script in stage build.gates[0]", id="script-null"),
+            pytest.param(
+                "{name: g, script: []}",
+                "invalid script list in stage build.gates[0]",
+                id="script-list-empty",
+            ),
+            pytest.param(
+                "{name: g, script: [run, '']}",
+                "invalid script list in stage build.gates[0]",
+                id="script-list-empty-item",
+            ),
+            pytest.param(
+                "{name: g, script: [run, ' ']}",
+                "invalid script list in stage build.gates[0]",
+                id="script-list-blank-item",
+            ),
+            pytest.param(
+                "{name: g, script: [run, 42]}",
+                "invalid script list in stage build.gates[0]",
+                id="script-list-int-item",
+            ),
+            pytest.param("{name: g, prompt: 42}", "invalid prompt in stage build.gates[0]", id="prompt-int"),
+            pytest.param("{name: g, prompt: ''}", "invalid prompt in stage build.gates[0]", id="prompt-empty"),
+            pytest.param("{name: g, prompt: ' '}", "invalid prompt in stage build.gates[0]", id="prompt-blank"),
+            pytest.param("{name: g, prompt: null}", "invalid prompt in stage build.gates[0]", id="prompt-null"),
+        ],
+    )
+    def test_gate_item_grammar_rejected(self, entry_literal: str, expected: str) -> None:
+        """Every distinguished item-grammar condition raises with its exact path-shaped message."""
+        text = self._stages_text(f"  gates:\n    - {entry_literal}\n")
+
+        with pytest.raises(StructuralError, match=re.escape(expected)):
+            parse_dsl(text)
+
+    def test_block_literal_script_carried_verbatim(self) -> None:
+        """A multi-line block-literal ``script`` payload (one ``str`` with ``\\n``) carries verbatim."""
+        stage_body = "  gates:\n    - name: checks\n      script: |\n        pytest -q\n        ruff check .\n"
+
+        _header, _fmt, body = parse_dsl(self._stages_text(stage_body))
+
+        assert body.steps[0].gates == [PipelineGateStep(name="checks", script="pytest -q\nruff check .\n")]
+
+    @pytest.mark.parametrize(
+        ("payload_key", "payload", "expected"),
+        [
+            pytest.param("script", "  make check  ", "  make check  ", id="script-padded"),
+            pytest.param("prompt", "  Review the change.  ", "  Review the change.  ", id="prompt-padded"),
+        ],
+    )
+    def test_accepted_payload_carried_verbatim_not_stripped(
+        self, payload_key: str, payload: str, expected: str
+    ) -> None:
+        """Whitespace-padded payloads pass validation (``strip()`` is a check only) and carry verbatim."""
+        text = self._stages_text(f"  gates:\n    - {{name: g, {payload_key}: '{payload}'}}\n")
+
+        _header, _fmt, body = parse_dsl(text)
+
+        gate = body.steps[0].gates[0]
+
+        assert getattr(gate, payload_key) == expected
+
+    @pytest.mark.parametrize(
+        ("payload_key", "payload"),
+        [
+            pytest.param("script", "'   '", id="script-blank"),
+            pytest.param("prompt", "'   '", id="prompt-blank"),
+        ],
+    )
+    def test_whitespace_only_payload_rejected(self, payload_key: str, payload: str) -> None:
+        """A whitespace-only payload is invalid — the same emptiness rule as the empty string."""
+        text = self._stages_text(f"  gates:\n    - {{name: g, {payload_key}: {payload}}}\n")
+
+        with pytest.raises(StructuralError, match=re.escape(f"invalid {payload_key} in stage build.gates[0]")):
+            parse_dsl(text)
+
+    def test_raw_verify_key_stays_in_verbatim_body(self) -> None:
+        """The raw output-only ``verify`` key is not part of the gates grammar — it stays in the verbatim body."""
+        text = self._stages_text("  verify: make test\n")
+
+        _header, _fmt, body = parse_dsl(text)
+
+        assert body.steps[0].body["verify"] == "make test"
+
+    def test_assistants_gate_key_untouched_alongside_gates(self) -> None:
+        """The boolean ``assistants.<assistant>.gate`` key follows its own 4a path while 4b parses ``gates``."""
+        stage_body = (
+            "  assistants:\n"
+            "    auditor:\n"
+            "      prompt: Audit.\n"
+            "      when: finish\n"
+            "      gate: true\n"
+            "  gates:\n"
+            "    - name: base\n"
+            "      script: make check\n"
+        )
+
+        _header, _fmt, body = parse_dsl(self._stages_text(stage_body))
+
+        step = body.steps[0]
+
+        assert step.assistants["auditor"].gate is True
+        assert step.gates == [PipelineGateStep(name="base", script="make check")]
+
+    def test_assistants_errors_precede_gates_errors(self) -> None:
+        """Pass 4a runs before pass 4b — an ``assistants`` defect surfaces before any ``gates`` defect."""
+        stage_body = (
+            "  assistants:\n    auditor:\n      when: finish\n      bogus: 1\n  gates:\n    - {name: 3, script: run}\n"
+        )
+
+        text = self._stages_text(stage_body)
+
+        with pytest.raises(
+            StructuralError,
+            match=re.escape("unknown key in stage build.assistants.auditor: bogus"),
+        ):
+            parse_dsl(text)
 
 
 class TestParseDslRolesBlock:

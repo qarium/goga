@@ -13,6 +13,7 @@ from .body_format import BodyFormat
 from .phase_step import PhaseStep
 from .phases_body import PhasesBody
 from .pipeline_assistant import PipelineAssistant
+from .pipeline_gate_step import PipelineGateStep
 from .pipeline_header import PipelineHeader
 from .pipeline_roles import PipelineRoles
 from .stage_step import StageStep
@@ -42,17 +43,23 @@ _ROLE_KEYS = ("planner", "executor", "reviewer")
 # reserved output key (the stage id derives from ``name``); an authored value would
 # otherwise clobber the serializer's seeded ``id`` and break the position-derived
 # depends_on chain, so it is dropped too. ``assistants`` is extracted into
-# the step's typed field (step 4a) — the raw key never reaches the verbatim
-# body.
-_PHASE_STEP_KEYS = {"name", "title", "depends_on", "id", "assistants"}
+# the step's typed field (step 4a) and ``gates`` into the typed gate list (step
+# 4b) — the raw keys never reach the verbatim body.
+_PHASE_STEP_KEYS = {"name", "title", "depends_on", "id", "assistants", "gates"}
 
 # Stage-step keys carried as separate fields, not inside the verbatim body. ``name``
 # and ``id`` are reserved output keys (the display label derives from ``title``,
 # the id from the map key); authored values would otherwise clobber the serializer's
 # seeded ``name``/``id``, so they are dropped. ``assistants`` is extracted into
-# the step's typed field (step 4a) — the raw key never reaches the verbatim
-# body.
-_STAGE_STEP_KEYS = {"title", "depends_on", "name", "id", "assistants"}
+# the step's typed field (step 4a) and ``gates`` into the typed gate list (step
+# 4b) — the raw keys never reach the verbatim body.
+_STAGE_STEP_KEYS = {"title", "depends_on", "name", "id", "assistants", "gates"}
+
+# The stage-body ``gates`` entry's value-key vocabulary (step 4b) — one
+# pipeline-file stage completion check per list entry. The workflow-file
+# delivery vocabulary (``agent``, ``env``, ``timeout``) is NOT part of it:
+# authoring one here is the unknown-key error (the compiler owns delivery).
+_GATE_STEP_KEYS = ("name", "script", "prompt")
 
 # The stage-body ``assistants`` map's value-key vocabulary (step 4a) — one
 # pipeline-file stage-declared helper per entry. The delivery keys ``agent``,
@@ -386,6 +393,127 @@ def _extract_step_assistants(stage: str, item: dict[str, Any]) -> dict[str, Pipe
     return copy.deepcopy(built)
 
 
+def _validate_gate_payload_str(path: str, kind: str, payload: Any) -> str:
+    """Validate a scalar gate payload and return it verbatim.
+
+    Args:
+        path: The error-path fragment of the gate entry (``stage <name>.gates[<i>]``).
+        kind: The payload's key name (``script`` or ``prompt`` — the error word).
+        payload: The authored payload value.
+
+    Returns:
+        The payload verbatim (emptiness is a validation-only check via
+        ``str.strip()`` — the accepted value is never stripped).
+
+    Raises:
+        StructuralError: If the payload is not a ``str`` or is empty or
+            whitespace-only.
+    """
+    if not isinstance(payload, str) or not payload.strip():
+        raise StructuralError(f"invalid {kind} in {path}")
+
+    return payload
+
+
+def _validate_gate_script_list(path: str, script: list[Any]) -> str:
+    """Validate a list-form gate ``script`` payload and join it into one multi-line string.
+
+    Args:
+        path: The error-path fragment of the gate entry (``stage <name>.gates[<i>]``).
+        script: The authored list of shell command lines.
+
+    Returns:
+        The items joined with newlines in authored order.
+
+    Raises:
+        StructuralError: If the list is empty or any item is not a ``str``
+            or is empty or whitespace-only.
+    """
+    if not script or any(not isinstance(item, str) or not item.strip() for item in script):
+        raise StructuralError(f"invalid script list in {path}")
+
+    return "\n".join(script)
+
+
+def _build_gate_step(stage: str, index: int, entry: Any) -> PipelineGateStep:
+    """Validate one ``gates`` entry and build its :class:`PipelineGateStep`.
+
+    Args:
+        stage: The step's name (the stage name in every error message).
+        index: The entry's zero-based authored position in the ``gates`` list.
+        entry: The raw parsed entry value.
+
+    Returns:
+        The validated gate step (exactly one of ``script``/``prompt`` set).
+
+    Raises:
+        StructuralError: If the entry is not a mapping, carries an unknown
+            key (the delivery vocabulary ``agent``/``env``/``timeout`` and
+            typos all land there), has an invalid name, carries both or
+            neither of ``script``/``prompt``, or its payload fails
+            validation (an empty or whitespace-only scalar, a bad list
+            item, a non-str type).
+    """
+    path = f"stage {stage}.gates[{index}]"
+
+    if not isinstance(entry, dict):
+        raise StructuralError(f"non-mapping gate step in {path}")
+
+    unknown = next((key for key in entry if key not in _GATE_STEP_KEYS), None)
+
+    if unknown is not None:
+        raise StructuralError(f"unknown key in {path}: {unknown}; valid keys: {', '.join(_GATE_STEP_KEYS)}")
+
+    name = entry.get("name")
+
+    if not isinstance(name, str) or not name.strip():
+        raise StructuralError(f"invalid gate name in {path}")
+
+    # The exclusivity check keys on key PRESENCE (not truthiness) — an
+    # authored ``script: null`` beside a ``prompt`` is the both-or-neither
+    # error, never a silent fall-through to the prompt arm.
+    if ("script" in entry) == ("prompt" in entry):
+        raise StructuralError(f"gate step must carry exactly one of script/prompt in {path}")
+
+    if "script" in entry:
+        script = entry["script"]
+
+        if isinstance(script, list):
+            return PipelineGateStep(name=name, script=_validate_gate_script_list(path, script))
+
+        return PipelineGateStep(name=name, script=_validate_gate_payload_str(path, "script", script))
+
+    return PipelineGateStep(name=name, prompt=_validate_gate_payload_str(path, "prompt", entry["prompt"]))
+
+
+def _extract_step_gates(stage: str, item: dict[str, Any]) -> list[PipelineGateStep] | None:
+    """Validate a step item's ``gates`` list and build the gate models (step 4b).
+
+    Args:
+        stage: The step's name (the stage name in every error message).
+        item: The raw parsed step item (a list element or a map value).
+
+    Returns:
+        The list of validated :class:`PipelineGateStep` values in authored
+        order — ``None`` when the item carries no ``gates`` key or an empty
+        list (an empty list equals absence).
+
+    Raises:
+        StructuralError: If a present ``gates`` value is not a list (an
+            authored ``null``, scalar, or mapping included) or any entry
+            fails the item grammar (see :func:`_build_gate_step`).
+    """
+    if "gates" not in item or item["gates"] == []:
+        return None
+
+    raw = item["gates"]
+
+    if not isinstance(raw, list):
+        raise StructuralError(f"non-list gates in stage {stage}.gates")
+
+    return [_build_gate_step(stage, index, entry) for index, entry in enumerate(raw)]
+
+
 def _extract_phase_step(item: Any) -> PhaseStep:
     """Build a ``PhaseStep`` from one element of a list body, deep-copying its fields.
 
@@ -394,11 +522,14 @@ def _extract_phase_step(item: Any) -> PhaseStep:
 
     Returns:
         The ``PhaseStep`` with name/title split out, the ``assistants`` map
-        extracted into the typed field (step 4a), and a deep-copied body.
+        extracted into the typed field (step 4a), the ``gates`` list
+        extracted into the typed gate field (step 4b), and a deep-copied
+        body.
 
     Raises:
         StructuralError: If the item is not a mapping, lacks string
-            name/title, or its ``assistants`` map fails step-4a validation.
+            name/title, its ``assistants`` map fails step-4a validation, or
+            its ``gates`` list fails step-4b validation.
     """
     if not isinstance(item, dict):
         raise StructuralError("phase item must be a mapping")
@@ -410,9 +541,10 @@ def _extract_phase_step(item: Any) -> PhaseStep:
         raise StructuralError("phase item missing name/title")
 
     assistants = _extract_step_assistants(name, item)
+    gates = _extract_step_gates(name, item)
     body = _deep_copy_without(item, _PHASE_STEP_KEYS)
 
-    return PhaseStep(name=name, title=title, body=body, assistants=assistants)
+    return PhaseStep(name=name, title=title, body=body, assistants=assistants, gates=gates)
 
 
 def _extract_depends_on(depends_on: Any) -> list[str] | None:
@@ -445,12 +577,15 @@ def _extract_stage_step(name: Any, value: Any) -> StageStep:
 
     Returns:
         The ``StageStep`` with title/depends_on split out, the ``assistants``
-        map extracted into the typed field (step 4a), and a deep-copied body.
+        map extracted into the typed field (step 4a), the ``gates`` list
+        extracted into the typed gate field (step 4b), and a deep-copied
+        body.
 
     Raises:
         StructuralError: If the key is not a string, the value is not a mapping,
-            lacks a string title, has a malformed ``depends_on``, or its
-            ``assistants`` map fails step-4a validation.
+            lacks a string title, has a malformed ``depends_on``, its
+            ``assistants`` map fails step-4a validation, or its ``gates``
+            list fails step-4b validation.
     """
     if not isinstance(name, str):
         raise StructuralError("stage name must be a string")
@@ -465,9 +600,10 @@ def _extract_stage_step(name: Any, value: Any) -> StageStep:
 
     depends_on = _extract_depends_on(value.get("depends_on"))
     assistants = _extract_step_assistants(name, value)
+    gates = _extract_step_gates(name, value)
     body = _deep_copy_without(value, _STAGE_STEP_KEYS)
 
-    return StageStep(name=name, title=title, depends_on=depends_on, body=body, assistants=assistants)
+    return StageStep(name=name, title=title, depends_on=depends_on, body=body, assistants=assistants, gates=gates)
 
 
 def _deep_copy_without(mapping: dict[str, Any], excluded: set[str]) -> dict[str, Any]:
@@ -529,8 +665,9 @@ def parse_dsl(text: str) -> tuple[PipelineHeader, BodyFormat, PhasesBody | Stage
         list body, STAGES for a mapping body), and ``body`` is the parsed
         ``PhasesBody`` (PHASES) or ``StagesBody`` (STAGES). Step bodies are
         deep-copied so caller mutation cannot affect the source; a step's
-        ``assistants`` map is extracted into its typed field (the verbatim body
-        excludes the key); an empty body parses with zero steps
+        ``assistants`` map is extracted into its typed field (step 4a) and its
+        ``gates`` list into the typed gate field (step 4b) — the verbatim body
+        excludes both keys; an empty body parses with zero steps
         (``compile_flow`` rejects it).
 
     Raises:
@@ -541,12 +678,15 @@ def parse_dsl(text: str) -> tuple[PipelineHeader, BodyFormat, PhasesBody | Stage
             header segment included), the header's ``repeatable`` flag is
             present and not strictly bool, the body is neither list nor
             mapping, a step is not a mapping or lacks required fields,
-            ``depends_on`` is not ``None``/``list[str]``, or a step's
+            ``depends_on`` is not ``None``/``list[str]``, a step's
             ``assistants`` map fails the step-4a vocabulary (a non-mapping
             map or entry, a missing ``when``, a bad value type, an unknown
             key — the delivery keys carry the workflow-file clause —, an
             invalid or reserved name, or a declaration resolving neither
-            ``prompt`` nor ``skills``).
+            ``prompt`` nor ``skills``), or a step's ``gates`` list fails the
+            step-4b grammar (a present non-list value, a non-mapping entry,
+            an unknown key, an invalid name, both or neither of
+            ``script``/``prompt``, or an invalid payload).
     """
     # The split stays the structural pre-check: the separator line must be a
     # line of exactly three dashes ("missing body separator", the four-dash
