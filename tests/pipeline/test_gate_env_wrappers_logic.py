@@ -37,6 +37,33 @@ audit:
 """
 
 
+# A STAGES pipeline-file with one typed pipeline gate on ``build`` — the
+# pipeline prefix of the real-compile lifecycle scenarios.
+_GATED_PIPELINE_TEXT = """name: Deploy
+description: d
+---
+
+build:
+  title: Build
+  gates:
+    - name: base
+      script: make check
+"""
+
+# A STAGES pipeline-file with an original stage literally named ``build-2`` —
+# the id-lookalike substrate: no loop expansion, both stages gate-free.
+_LOOKALIKE_PIPELINE_TEXT = """name: Deploy
+description: d
+---
+
+build:
+  title: Build
+
+build-2:
+  title: Rebuild
+"""
+
+
 @pytest.fixture
 def wrapper_base(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Relocate the gate wrapper base into the tmp tree and return its path."""
@@ -56,6 +83,32 @@ def _compile(tmp_path: Path, workflow_text: str) -> tuple[list[FlowStage], objec
     _, doc = compile_flow(pipeline_path, flow_path, workflow=workflow)
 
     return doc.stages, workflow, flow_path, flow_path.read_text()
+
+
+def _compile_pipeline(
+    tmp_path: Path,
+    pipeline_text: str,
+    workflow_text: str,
+) -> tuple[list[FlowStage], WorkflowDocument, Path]:
+    """Compile a stated pipeline text under a workflow through the real compiler.
+
+    Args:
+        tmp_path: The test's tmp tree — the pipeline and flow files land here.
+        pipeline_text: The pipeline-file text (the design's general setup
+            writes ``deploy.yml``).
+        workflow_text: The workflow YAML parsed into the compile's workflow.
+
+    Returns:
+        The compiled flow stages, the parsed workflow, and the flow path.
+    """
+    pipeline_path = tmp_path / "deploy.yml"
+    pipeline_path.write_text(pipeline_text)
+
+    flow_path = tmp_path / "flow.yml"
+    workflow = parse_workflow(workflow_text)
+    _pipeline_doc, flow_doc = compile_flow(pipeline_path, flow_path, workflow=workflow)
+
+    return flow_doc.stages, workflow, flow_path
 
 
 def _deliver(
@@ -975,3 +1028,153 @@ class TestSourceBoundaryDelivery:
         assert rebuilt_gate.steps[0] is gate.steps[0]
         assert rebuilt_gate.steps[1].run == str(wrapper_base / "build-0-wf")
         assert (wrapper_base / "build-0-wf").exists()
+
+
+class TestCompileDeliveryOwnership:
+    """The compile-to-delivery chain — the recorded boundary drives claims through a REAL compile."""
+
+    def test_workflow_only_stage_resembling_loop_copy_keeps_own_check(
+        self,
+        tmp_path: Path,
+        wrapper_base: Path,
+    ) -> None:
+        """A literal ``build-2`` stage claims nothing — its own workflow check stays verbatim."""
+        stages, workflow, flow_path = _compile_pipeline(
+            tmp_path,
+            _LOOKALIKE_PIPELINE_TEXT,
+            "stages:\n"
+            "  build:\n"
+            "    gates:\n"
+            "      - name: lint\n"
+            "        script: make lint\n"
+            "        env:\n"
+            "          FIXTURE: x\n"
+            "  build-2:\n"
+            "    gates:\n"
+            "      - name: test\n"
+            "        script: make test\n",
+        )
+
+        assert [stage.fields["verify"].workflow_stage_name for stage in stages] == ["build", "build-2"]
+        assert [stage.fields["verify"].pipeline_step_count for stage in stages] == [0, 0]
+
+        result = apply_gate_env_wrappers(stages, workflow, flow_path)
+
+        assert result[0].fields["verify"].steps[0].run == str(wrapper_base / "build-0-lint")
+        assert [path.name for path in sorted(wrapper_base.iterdir())] == ["build-0-lint"]
+        assert result[1] is stages[1]
+
+        document = yaml.safe_load(flow_path.read_text())
+        by_id = {stage["id"]: stage for stage in document["stages"]}
+
+        assert by_id["build-2"]["verify"][0]["run"] == "make test"
+        assert by_id["build"]["verify"][0]["run"] == str(wrapper_base / "build-0-lint")
+
+    def test_mixed_gate_lifecycle_patches_suffix_and_readdresses_on_second_pass(
+        self,
+        tmp_path: Path,
+        wrapper_base: Path,
+    ) -> None:
+        """A real compile's mixed gate patches only its workflow suffix — twice, at the same address."""
+        stages, workflow, flow_path = _compile_pipeline(
+            tmp_path,
+            _GATED_PIPELINE_TEXT,
+            "gates: {max_iterations: 2}\n"
+            "stages:\n"
+            "  build:\n"
+            "    gates:\n"
+            "      - name: wf\n"
+            "        script: make verify\n"
+            "        env:\n"
+            "          A: '1'\n",
+        )
+
+        gate = stages[0].fields["verify"]
+
+        assert [(step.name, step.run) for step in gate.steps] == [("base", "make check"), ("wf", "make verify")]
+        assert (gate.pipeline_step_count, gate.workflow_stage_name) == (1, "build")
+        assert gate.max_failures == 2
+
+        first = apply_gate_env_wrappers(stages, workflow, flow_path)
+        rebuilt = first[0].fields["verify"]
+        wrapper = str(wrapper_base / "build-0-wf")
+
+        assert rebuilt.steps[0] is gate.steps[0]
+        assert rebuilt.steps[1].run == wrapper
+        assert (rebuilt.pipeline_step_count, rebuilt.workflow_stage_name) == (1, "build")
+        assert rebuilt.max_failures == 2
+
+        document = yaml.safe_load(flow_path.read_text())
+        serialized = document["stages"][0]["verify"]
+
+        assert serialized["steps"][0]["run"] == "make check"
+        assert serialized["steps"][1]["run"] == wrapper
+
+        closure = (wrapper_base / "build-0-wf").read_text()
+
+        assert "export A=1" in closure
+        assert "make verify" in closure
+
+        second = apply_gate_env_wrappers(first, workflow, flow_path)
+
+        assert second[0].fields["verify"].steps[1].run == wrapper
+        assert (second[0].fields["verify"].pipeline_step_count, second[0].fields["verify"].workflow_stage_name) == (
+            1,
+            "build",
+        )
+
+        document = yaml.safe_load(flow_path.read_text())
+        serialized = document["stages"][0]["verify"]
+
+        assert serialized["steps"][0]["run"] == "make check"
+        assert serialized["steps"][1]["run"] == wrapper
+
+    def test_loop_copies_deliver_a_wrapper_per_produced_id(
+        self,
+        tmp_path: Path,
+        wrapper_base: Path,
+    ) -> None:
+        """Every loop copy of a gated stage claims through the same boundary and gets its own wrapper."""
+        stages, workflow, flow_path = _compile_pipeline(
+            tmp_path,
+            _GATED_PIPELINE_TEXT,
+            "stages:\n"
+            "  build:\n"
+            "    loop: 2\n"
+            "    gates:\n"
+            "      - name: wf\n"
+            "        script: make verify\n"
+            "        env:\n"
+            "          A: '1'\n",
+        )
+
+        assert [stage.id for stage in stages] == ["build-1", "build-2"]
+
+        for stage in stages:
+            # Canonical assembly deep-copies the gate per produced id — every
+            # copy carries the combined list and the same boundary.
+            verify = stage.fields["verify"]
+
+            assert [(step.name, step.run) for step in verify.steps] == [("base", "make check"), ("wf", "make verify")]
+            assert (verify.pipeline_step_count, verify.workflow_stage_name) == (1, "build")
+
+        result = apply_gate_env_wrappers(stages, workflow, flow_path)
+
+        assert result[1].depends_on == ["build-1"]
+
+        for stage, wrapper_name in zip(result, ["build-1-0-wf", "build-2-0-wf"], strict=True):
+            rebuilt = stage.fields["verify"]
+
+            assert rebuilt.steps[0].run == "make check"
+            assert rebuilt.steps[1].run == str(wrapper_base / wrapper_name)
+            assert (rebuilt.pipeline_step_count, rebuilt.workflow_stage_name) == (1, "build")
+
+        assert [path.name for path in sorted(wrapper_base.iterdir())] == ["build-1-0-wf", "build-2-0-wf"]
+
+        document = yaml.safe_load(flow_path.read_text())
+        by_id = {stage["id"]: stage for stage in document["stages"]}
+
+        assert by_id["build-1"]["verify"][0]["run"] == "make check"
+        assert by_id["build-1"]["verify"][1]["run"] == str(wrapper_base / "build-1-0-wf")
+        assert by_id["build-2"]["verify"][0]["run"] == "make check"
+        assert by_id["build-2"]["verify"][1]["run"] == str(wrapper_base / "build-2-0-wf")
