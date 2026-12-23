@@ -1126,13 +1126,13 @@ commit.
 
 **CRITICAL: `CODEMANIFEST` files — read-only contract definitions. Do NOT modify them. If implementation does not match the contract, fix the implementation — never fix the contract.**
 
-- [ ] Run the full suite: `.venv/bin/python -m pytest tests/ -x` — all pass (record the actual output; a failure is an implementation blocker)
-- [ ] Lint the project: `.venv/bin/python -m ruff check goga/ tests/` — zero errors
-- [ ] Format-check the touched files: `.venv/bin/python -m ruff format --check` over every file created or modified by Tasks 1–8 — clean
-- [ ] Facade check: `.venv/bin/python -c "from goga.pipeline.compiler import PipelineGateStep, FlowVerify, FlowVerifyStep, compile_flow"` — imports succeed
-- [ ] Byte-identical guard: `.venv/bin/python -m pytest tests/pipeline/compiler/test_compile_flow_gates.py -k "byte_identical" -v` — green
-- [ ] `goga lint` — passes (cells: 94, errors: 0)
-- [ ] Confirm no implementation task edited any `CODEMANIFEST`; the pre-existing materialized diffs in `goga/pipeline/CODEMANIFEST` and `goga/pipeline/compiler/CODEMANIFEST` are expected and must remain unchanged by Tasks 1–9 (do not require an empty raw `git diff` for those paths). Leave the unrelated `Dockerfile` working-tree change as-is (not folded into the gates change)
+- [x] Run the full suite: `.venv/bin/python -m pytest tests/ -x` — all pass (record the actual output; a failure is an implementation blocker) — 8704 passed, 8 skipped, 28 warnings in 84.53s
+- [x] Lint the project: `.venv/bin/python -m ruff check goga/ tests/` — zero errors
+- [x] Format-check the touched files: `.venv/bin/python -m ruff format --check` over every file created or modified by Tasks 1–8 — clean (17 files already formatted)
+- [x] Facade check: `.venv/bin/python -c "from goga.pipeline.compiler import PipelineGateStep, FlowVerify, FlowVerifyStep, compile_flow"` — imports succeed
+- [x] Byte-identical guard: `.venv/bin/python -m pytest tests/pipeline/compiler/test_compile_flow_gates.py -k "byte_identical" -v` — green (2 passed)
+- [x] `goga lint` — passes (cells: 94, errors: 0)
+- [x] Confirm no implementation task edited any `CODEMANIFEST`; the pre-existing materialized diffs in `goga/pipeline/CODEMANIFEST` and `goga/pipeline/compiler/CODEMANIFEST` are expected and must remain unchanged by Tasks 1–9 (do not require an empty raw `git diff` for those paths). Leave the unrelated `Dockerfile` working-tree change as-is (not folded into the gates change) — verified: no commit in 924ec199..HEAD (Tasks 1–9) touched any CODEMANIFEST and the workflow manifest diff is empty; the Dockerfile is absent from the gates change set
 
 ---
 
@@ -1151,17 +1151,17 @@ commit.
 
 ## Completion Criteria
 
-- [ ] Every contract entity is implemented in the correct `location` (new: `pipeline_gate_step.py`; changed: `phase_step.py`, `stage_step.py`, `parse_dsl.py`, `flow_verify.py`, `compile_flow.py`, `run_pipeline.py`, `gate_env_wrappers.py`)
-- [ ] Every contract entity is accessible from the facade (`PipelineGateStep` from `goga.pipeline.compiler`, in `__all__`; the changed models keep their existing exports)
-- [ ] Properties and methods match the declared API (field names, order, types, defaults; the `compile_flow` parameter list with `global_agent`)
-- [ ] Descriptions are reflected in behavior (the parser grammar, the combined-list assembly with boundary recording, the agent resolution chain, the source-aware delivery, the run-side resolution ordering)
-- [ ] Contract dependencies are met (compiler imports `WorkflowGateStep`/`WorkflowGates` and the `gates`/`parse-workflow` practices from the workflow cell; pipeline imports `FlowVerify` from the compiler; no cycles; the workflow cell untouched)
-- [ ] Every coding task followed the TDD workflow (contract tests → code → verification → logic tests → debugging → re-verification → lint)
-- [ ] Every coding task ran its REPL checkpoint (interactive evaluation with hot reload; verified snippets migrated to source files)
-- [ ] Contract tests and logic tests cover facade, API, and behavior within each coding task; integration tests cover the compile-to-delivery ownership chains
-- [ ] A gate-free pipeline compiles byte-identically (full-string golden comparison green); the `Dockerfile` working-tree change stays out of the change set
-- [ ] No package boundary was expanded; no new dependencies; no new test files (the design's registry only)
-- [ ] No implementation task edited any `CODEMANIFEST` (contracts are read-only); the pre-existing materialized compiler/pipeline manifest diffs remained unchanged by Tasks 1–9
-- [ ] The Mandatory Rules (R1–R4) were applied in every task; ruff check and the scoped ruff format check were green at every stage and before every local commit; commit messages carry no co-authorship trailers
-- [ ] All validation commands pass
-- [ ] Every Usages entry is mentioned in at least one task (`convention`, `beautiful_yaml`, `afm`, `gates`, `parse-workflow`, `memory`, `assistants`, `compile-flow`, `parse-dsl`, `serialize-flow`, `run-flow`, `project-configuration`, `resolve-wrapper-path`)
+- [x] Every contract entity is implemented in the correct `location` (new: `pipeline_gate_step.py`; changed: `phase_step.py`, `stage_step.py`, `parse_dsl.py`, `flow_verify.py`, `compile_flow.py`, `run_pipeline.py`, `gate_env_wrappers.py`)
+- [x] Every contract entity is accessible from the facade (`PipelineGateStep` from `goga.pipeline.compiler`, in `__all__`; the changed models keep their existing exports)
+- [x] Properties and methods match the declared API (field names, order, types, defaults; the `compile_flow` parameter list with `global_agent`)
+- [x] Descriptions are reflected in behavior (the parser grammar, the combined-list assembly with boundary recording, the agent resolution chain, the source-aware delivery, the run-side resolution ordering)
+- [x] Contract dependencies are met (compiler imports `WorkflowGateStep`/`WorkflowGates` and the `gates`/`parse-workflow` practices from the workflow cell; pipeline imports `FlowVerify` from the compiler; no cycles; the workflow cell untouched — `goga/pipeline/workflow/CODEMANIFEST` diff is empty)
+- [x] Every coding task followed the TDD workflow (contract tests → code → verification → logic tests → debugging → re-verification → lint)
+- [x] Every coding task ran its REPL checkpoint (interactive evaluation with hot reload; verified snippets migrated to source files)
+- [x] Contract tests and logic tests cover facade, API, and behavior within each coding task; integration tests cover the compile-to-delivery ownership chains
+- [x] A gate-free pipeline compiles byte-identically (full-string golden comparison green); the `Dockerfile` working-tree change stays out of the change set
+- [x] No package boundary was expanded; no new dependencies; no new test files (the design's registry only)
+- [x] No implementation task edited any `CODEMANIFEST` (contracts are read-only); the pre-existing materialized compiler/pipeline manifest diffs remained unchanged by Tasks 1–9
+- [x] The Mandatory Rules (R1–R4) were applied in every task; ruff check and the scoped ruff format check were green at every stage and before every local commit; commit messages carry no co-authorship trailers
+- [x] All validation commands pass (Task 9 sweep: 8704 passed / 8 skipped, ruff check + format clean, facade importable, golden green, `goga lint` 94/0)
+- [x] Every Usages entry is mentioned in at least one task (`convention`, `beautiful_yaml`, `afm`, `gates`, `parse-workflow`, `memory`, `assistants`, `compile-flow`, `parse-dsl`, `serialize-flow`, `run-flow`, `project-configuration`, `resolve-wrapper-path`)
