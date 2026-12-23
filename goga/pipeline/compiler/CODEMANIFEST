@@ -519,8 +519,8 @@ Annotations: |
 
   The cell does not execute checks or interpret retry, verdict, waiver, or
   credential semantics. It performs no engine-interplay validation and writes no
-  engine gate configuration. Pipelines without the new surface and existing
-  workflow-only gates remain byte-identical.
+  engine gate configuration. Gate-free flows retain their existing output.
+  Workflow-only gates retain byte-identical output for unique final stage ids.
 
   An authored pre_completion key in a stage body (pipeline-file stage or
   embedded extend-stage body) remains a strict compile error of the same
@@ -2308,6 +2308,12 @@ Annotations: |
            - Retain the existing stage-body guard for raw unextracted gates
              and raw verify, including those in a programmatic extend-stage
              body.
+           - When any surviving stage has pipeline or workflow checks,
+             require unique final stage ids across the expanded sequence.
+             Repeated phase names, conflicting extend-stages and loop
+             copies sharing an id with another stage raise `StructuralError`
+             naming the id and its source before writing the flow. Gate-free
+             flows keep their existing behavior. Check labels may repeat.
            - For each surviving base stage, read the typed pipeline list
              from its first produced step and the workflow list from its
              effective override. Extend-stages have an empty pipeline list.
@@ -2933,8 +2939,8 @@ Annotations: |
       none, and the extend-seeded virtual override carries None); a merge that
       omitted it would silently drop the gate of a stage carrying BOTH an
       extend-entry and a stages-block entry
-    - Gate-free pipelines and existing workflow-only gates compile
-      byte-identically — no verify key appears where none applies, no other
+    - Gate-free pipelines and workflow-only gates with unique final stage
+      ids compile byte-identically — no verify key appears where none applies, no other
       key affected; the pipeline-file and `PipelineDocument` stay untouched
     - An AI step's command composition mirrors the per-stage agent override
       composition — direct, no host-side resolution, no agent-name existence

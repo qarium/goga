@@ -872,6 +872,27 @@ class TestSourceBoundaryDelivery:
         assert flow_path.read_bytes() == before
         assert not wrapper_base.exists()
 
+    def test_missing_action_cannot_claim_the_next_step(self, tmp_path: Path, wrapper_base: Path) -> None:
+        """A damaged middle entry must stop preflight before any wrapper is written."""
+        stages, workflow, flow_path, text = _compile(
+            tmp_path,
+            "stages:\n"
+            "  build:\n"
+            "    gates:\n"
+            "      - {name: first, script: lint, env: {MODE: fast}}\n"
+            "      - {name: middle, script: check, env: {MODE: strict}}\n"
+            "      - {name: last, script: publish}\n",
+        )
+        damaged = text.replace("    run: check\n", "")
+        assert damaged != text
+        flow_path.write_text(damaged)
+
+        with pytest.raises(ValueError, match="verify step 1 of stage 'build' carries no run/command field"):
+            apply_gate_env_wrappers(stages, workflow, flow_path)
+
+        assert flow_path.read_text() == damaged
+        assert not wrapper_base.exists()
+
     def test_negative_prefix_fails_before_any_write(self, tmp_path: Path, wrapper_base: Path) -> None:
         """A negative pipeline prefix cannot address the verify list from the end."""
         gate = FlowVerify(
@@ -954,6 +975,19 @@ class TestSourceBoundaryDelivery:
         assert by_id["build-2"]["verify"][0]["run"] == "make check"
         assert by_id["build"]["verify"][0]["run"] == str(wrapper_base / "build+0+wf")
         assert [path.name for path in sorted(wrapper_base.iterdir())] == ["build+0+wf"]
+
+    def test_legacy_gate_without_matching_owner_leaves_flow_untouched(self, tmp_path: Path, wrapper_base: Path) -> None:
+        """A nonnumeric suffix cannot claim another stage's workflow environment."""
+        stages, workflow, flow_path = _deliver(
+            tmp_path,
+            {"build-extra": FlowVerify(steps=[FlowVerifyStep(name="check", run="pytest")])},
+            "stages: {build: {gates: [{name: check, script: pytest, env: {MODE: strict}}]}}\n",
+            write_flow=False,
+        )
+
+        assert apply_gate_env_wrappers(stages, workflow, flow_path) is stages
+        assert not flow_path.exists()
+        assert not wrapper_base.exists()
 
     def test_zero_prefix_keeps_legacy_selection_for_direct_callers(
         self,

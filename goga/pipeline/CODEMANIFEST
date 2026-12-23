@@ -910,11 +910,21 @@ Annotations: |
         container as root_dir, the resolved project_name, and the
         global_agent from step 13. Receive the documents tuple; structural
         errors propagate unchanged.
+    14a. Prepare the afm launch environment per `extra-env-carriage`.
+        Decode CLI entries via `decode_extra_env`. If decoding fails,
+        retain the error for step 20 and use empty CLI entries here.
+        Merge pipeline.env, overlay workflow env and CLI entries in that
+        order, letting later values win. Remove reserved engine keys as
+        specified below. When a profile resolved, set GOGA_PROFILE to
+        its name so builds launched by the pipeline inherit the selection.
     15. Apply `apply_stage_env_wrappers` over the compiled stages, the
         overlay workflow, the same effective global agent, and the flow
-        path. Then call `apply_gate_env_wrappers` over those stages, the
-        overlay workflow, and the flow path. Both retain their no-file-touch
-        behavior when there are no applicable env declarations.
+        path. Then deliver gate env as in `apply_gate_env_wrappers` over
+        those stages, the overlay workflow and the flow path. For wrapped
+        claude checks, take ANTHROPIC_API_KEY and ANTHROPIC_BASE_URL from
+        the effective launch environment (step 14a over the process
+        environment). Authored step env wins. Each delivery leaves the
+        file untouched when it has no applicable env declarations.
     16. Materialize agent prompts atomically (validate-all, then wipe, then
         write): resolve the default prompts directory per `default_prompts`;
         for each overridable role (planner, executor, reviewer) require an
@@ -946,25 +956,8 @@ Annotations: |
     19. Resolve the work statuses — the maximal present statuses of the
         hosting topic via `assemble_status_scale` and `resolve_topic_status`;
         an empty list in the branch-only form
-    20. Compose the afm launch environment layer per `extra-env-carriage`:
-        decode the CLI entries payload via `decode_extra_env` from the
-        dedicated engine variable; apply the decoded entries above the
-        effective launch env base — the key-wise merge of the effective
-        pipeline.env task env layer with the overlay workflow's global
-        env (a workflow key overrides the same-named configuration key,
-        untouched configuration keys survive); add
-        GOGA_PROFILE=<effective profile name> when a profile resolved
-        — the afm subprocess and its stages inherit it, so a build
-        invoked inside the pipeline runtime picks the same profile up
-        through its env channel with no additional options (the
-        workflow travels via GOGA_WORKFLOW of the launch environment;
-        the launcher env-file line stays ambient-only); drop the keys
-        of the composed base and the CLI entries colliding with the
-        engine set — GOGA_PROFILE, GOGA_WORKFLOW, GOGA_HOME_PROFILES,
-        GOGA_EXTRA_ENV, AFM_DIR, AFM_DOCKER_FILE_ROOTS, HTTP_PROXY,
-        HTTPS_PROXY, NO_PROXY — silently, the inherited launch values
-        stand. A damaged payload is one clean error here — no events
-        fire, afm never launches
+    20. Report any CLI payload error retained at step 14a and return
+        before emitting events or launching afm.
     21. Emit the run-creation facts via the checkpoint surface immediately
         before the launch: the identity, the decision, the overlay, the
         composition, the work identity, the statuses, and the runtime dir as
@@ -1064,7 +1057,7 @@ Annotations: |
     - With no tool packages installed the overlay is the passthrough — the
       compiled workflow, the prompts, and the output behave exactly as with
       the amendment layer absent
-    - <AFM_DIR>/prompts/ contains exactly four files after step 15 succeeds;
+    - <AFM_DIR>/prompts/ contains exactly four files after step 16 succeeds;
       validation precedes any wipe or write — atomicity guarantees no
       partial state on disk
     - The afm configuration file is written exactly once per run, before
@@ -1073,9 +1066,10 @@ Annotations: |
       the effective workflow document — the profile set derives from the
       flow's references, the declarations from the workflow; a
       collaboration pre-run error fires no events and afm never launches
-    - The launch layer applies to the afm subprocess only, through the env
-      parameter of `run_flow` — engine-variable keys never enter the layer,
-      and the container's process environment is never mutated
+    - Pass the launch layer to the afm subprocess through the env
+      parameter of `run_flow`. Only the two withheld claude credentials
+      may also be captured for wrapped claude checks as in step 15.
+      Never mutate the container's process environment
     - Inline prompt overrides come exclusively from the documents tuple
       header roles; the override is a full file replacement — no merge, no
       concatenation
@@ -1114,8 +1108,7 @@ Annotations: |
       does both
     - Do not write or generate a workflow-file for skip — the merge is
       in-memory only
-    - Do not mutate the process environment — composed layers travel only
-      through the env parameter of `run_flow`
+    - Do not export the launch layer into the process environment
     - Do not print configuration values — summary lines carry the tool, the
       path, set or forced only
 
@@ -1566,9 +1559,9 @@ Annotations: |
        kind and rendering its closure, and address the serialized entry
        and the rebuilt in-memory step at the pipeline prefix length plus
        that index (the workflow suffix of the compiled verify list);
-       resolve the workflow suffix BEFORE writing any closure or flow
-       file — a claimed entry with no compiled target at its addressed
-       index raises the existing strict pre-run error channel. On a
+       validate every claimed prefix and target in memory and in the
+       serialized flow before writing any closure or flow file. Raise
+       ValueError on a negative prefix or a missing target. On a
        claude-agent AI step the
        closure first re-injects the withheld credential pair: the
        ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL values present in the
@@ -1583,10 +1576,10 @@ Annotations: |
        authored script lines as-is on a script step (the same shell,
        working directory, and exit status the engine gives the authored
        run value), or the exec of the agent's in-container wrapper
-       forwarding "$@" on an AI step. The file name composes the stage id,
-       the step index, and the step name through the shared safe-name
-       helper — the index guarantees uniqueness (step names are not
-       unique-checked)
+       forwarding "$@" on an AI step. Use the encoded stage id, authored workflow
+       index and safe step name separated by plus signs for the file
+       name. Use a digest of the full name when it exceeds 255 bytes.
+       Equal step labels retain distinct wrappers
     4. Patch `flow_path`: rewrite ONLY the claimed steps' run (a script
        step) or command (an agent step) lines in the serialized verify
        sections of the claimed stages to the absolute wrapper paths, each

@@ -1929,10 +1929,11 @@ def _gates_emission(
     """
     settings = workflow.gates if workflow is not None else None
     steps_by_id = {step.name: step for step in expanded}
-    if len(steps_by_id) < sum(map(len, expanded_ids.values())) and (
+    # The base-name map already collapses repeated phase names.
+    if len(steps_by_id) < len(expanded) and (
         any(step.gates for step in expanded) or any(effective[name].gates for name in expanded_ids if name in effective)
     ):
-        counts = Counter(stage_id for ids in expanded_ids.values() for stage_id in ids)
+        counts = Counter(step.name for step in expanded)
         duplicate_id = next(stage_id for stage_id, count in counts.items() if count > 1)
         sources = ", ".join(repr(base_name) for base_name, ids in expanded_ids.items() if duplicate_id in ids)
         raise StructuralError(f"duplicate stage id {duplicate_id!r} from {sources}")

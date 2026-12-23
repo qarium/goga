@@ -730,6 +730,58 @@ class TestCompileFlowGatesEmission:
 class TestCompileFlowGatesRejections:
     """Step 4.11 — the gates cross-reference checks over the working body."""
 
+    @pytest.mark.parametrize(
+        ("pipeline_gate", "workflow", "duplicate_id"),
+        [
+            (True, None, "build"),
+            (True, "stages: {build: {loop: 2}}", "build-1"),
+            (False, "stages: {build: {gates: [{name: check, script: pytest}]}}", "build"),
+        ],
+    )
+    def test_duplicate_phase_names_with_gates_fail_before_write(
+        self, tmp_path: Path, pipeline_gate: bool, workflow: str | None, duplicate_id: str
+    ) -> None:
+        """An id shared by two phases would lose or misdirect the first phase's checks."""
+        phases = [
+            {"name": "build", "title": "First", "prompt": "Build"},
+            {"name": "build", "title": "Second", "prompt": "Publish"},
+        ]
+        if pipeline_gate:
+            phases[0]["gates"] = [{"name": "check", "script": "pytest"}]
+
+        pipeline = "name: Demo\ndescription: Demo pipeline\n---\n" + yaml.safe_dump(phases)
+
+        with pytest.raises(StructuralError, match=f"duplicate stage id '{duplicate_id}' from 'build'"):
+            _compile(tmp_path, pipeline, workflow)
+
+        assert not (tmp_path / "flow.yml").exists()
+
+    def test_extend_cannot_reuse_a_gated_stage_id(self, tmp_path: Path) -> None:
+        """An extension and an original stage cannot share a workflow check's target."""
+        pipeline = (
+            "name: Demo\ndescription: Demo pipeline\n---\na: {title: A, prompt: Do A}\nx: {title: X, prompt: Do X}\n"
+        )
+        workflow = "extend: {x: {after: [a], agent: codex}}\nstages: {x: {gates: [{name: g, script: pytest -q}]}}\n"
+
+        with pytest.raises(StructuralError, match="duplicate stage id 'x' from 'x'"):
+            _compile(tmp_path, pipeline, workflow)
+
+        assert not (tmp_path / "flow.yml").exists()
+
+    def test_duplicate_phase_names_without_gates_retain_existing_output(self, tmp_path: Path) -> None:
+        """The gate address check leaves gate-free phase sequences alone."""
+        pipeline = (
+            "name: Demo\ndescription: Demo pipeline\n---\n"
+            "- {name: build, title: First, prompt: Build}\n"
+            "- {name: build, title: Second, prompt: Publish}\n"
+        )
+
+        _, _, text = _compile(tmp_path, pipeline)
+
+        stages = yaml.safe_load(text)["stages"]
+        assert [(stage["id"], stage["name"]) for stage in stages] == [("build", "First"), ("build", "Second")]
+        assert all("verify" not in stage for stage in stages)
+
     @pytest.mark.parametrize("gated_stage", ["build", "build-2"])
     def test_gate_stage_id_collision_is_rejected(self, tmp_path: Path, gated_stage: str) -> None:
         """A loop copy must never share a gate address with an original stage."""
@@ -1138,22 +1190,14 @@ class TestCompileFlowGatesEdge:
 
     def test_extend_plus_stages_entry_keeps_gate(self, tmp_path: Path) -> None:
         """A stage carrying BOTH an extend-entry and a stages-block entry keeps its gate."""
-        pipeline_text = (
-            "name: demo\n"
-            "description: Demo pipeline\n"
-            "---\n"
-            "a:\n"
-            "  title: A\n"
-            "  prompt: Do A\n"
-            "x:\n"
-            "  title: X\n"
-            "  prompt: Do X\n"
-        )
+        pipeline_text = "name: demo\ndescription: Demo pipeline\n---\na:\n  title: A\n  prompt: Do A\n"
         workflow_text = (
             "extend:\n"
             "  x:\n"
             "    after:\n"
             "      - a\n"
+            "    title: X\n"
+            "    prompt: Do X\n"
             "    agent: codex\n"
             "stages:\n"
             "  x:\n"
@@ -1163,7 +1207,7 @@ class TestCompileFlowGatesEdge:
         )
         _pipeline_doc, flow_doc, text = _compile(tmp_path, pipeline_text, workflow_text)
 
-        x_stage = next(stage for stage in flow_doc.stages if stage.id == "x")
+        (x_stage,) = [stage for stage in flow_doc.stages if stage.id == "x"]
 
         assert "verify:" in text
         assert "command: /home/goga/bin/codex-as-claude.sh" in text

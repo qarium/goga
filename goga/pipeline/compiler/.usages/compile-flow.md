@@ -259,6 +259,8 @@ global agent when present, otherwise the configured pipeline agent. Pass it
 when compiling pipeline prompt checks that may need this tier:
 
 ```python
+from goga.pipeline.compiler import compile_flow
+
 documents = compile_flow(
     pipeline_path,
     flow_path,
@@ -296,8 +298,10 @@ is inert.
 
 - A skipped stage emits no gate.
 - Every loop-expanded copy receives the combined check list.
-- A flow with gates rejects final stage IDs shared by distinct source stages,
-  such as a loop-expanded ID that matches an original stage ID.
+- If any checks remain, each final stage ID must be unique. Repeating a
+  phase name, reusing an existing stage ID in `extend`, or creating a loop
+  copy with another stage's ID raises `StructuralError` before the flow
+  file is written. Check labels can repeat.
 - An extend-stage does not inherit pipeline gates from another stage; its
   checks come only from the workflow entry under its own stage name.
 - Gates on a script-only or planning-only stage are structural errors naming
@@ -310,7 +314,7 @@ is inert.
 
 The compiler does not execute checks or interpret retry, verdict, waiver,
 or credential behavior. Pipelines without gates compile byte-identically,
-and existing workflow-only gates retain their output and ordering.
+and workflow-only gates with unique stage IDs retain their output and ordering.
 
 ## Collaboration emission
 

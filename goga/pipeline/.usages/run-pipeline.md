@@ -129,10 +129,16 @@ flow-file — every other byte stays untouched. A
 workflow declaring no stage env is neither read nor rewritten: the flow output stays
 byte-identical to the compiler's direct composition.
 
-Immediately after, `apply_gate_env_wrappers` applies the same closure delivery to the env maps
-authored on `gates` check steps: each env-declaring step's `run:`/`command:`
-line in the written flow-file is patched to point at its wrapper. A workflow whose gates
-declare no step env is neither read nor rewritten.
+The runner then patches the `run` or `command` field of each workflow check
+that declares `env`. Pipeline checks keep their original fields. When no check
+declares `env`, gate delivery leaves the file untouched.
+
+For a wrapped `claude` check, the runner uses `ANTHROPIC_API_KEY` and
+`ANTHROPIC_BASE_URL` from the effective AFM launch environment. CLI values
+override workflow values, which override configuration and then process
+defaults. The check's own `env` takes precedence over all of them. Calling
+`apply_gate_env_wrappers` directly uses process defaults beneath the step's
+values.
 
 ## Skip
 
@@ -179,8 +185,8 @@ silent auto-match miss, or no workflow-file, the configuration values feed
 the same points and nothing changes. The `pipeline:` section is optional:
 an absent section is the empty default.
 
-Pipeline gate steps do not author `env`; existing workflow gate env wrappers
-and the bare-`claude` credential behavior are unchanged.
+Only workflow checks accept `env`. A `claude` check without step variables
+uses the bare alias and receives credentials from AFM.
 
 ## Run events
 
@@ -195,17 +201,13 @@ checkpoints.
 
 ## Environment
 
-The environment reads are exactly four: `AFM_DIR` (the in-container afm state directory), the
-CLI entries payload variable `GOGA_EXTRA_ENV`, `GOGA_PROFILE`, and `GOGA_HOME_PROFILES`
-(decoded once; a damaged bundle is one clean pre-run error, no events). The afm launch
-environment composes as the ladder
-requires: the container's process environment stays untouched, and the
-composed layer — the effective launch env base (`pipeline.env`
-key-wise merged with the workflow's global `env`) with the decoded CLI
-entries applied above it, plus `GOGA_PROFILE=<effective profile name>`
-when a profile resolved — passes to `run_flow` as its `env` parameter,
-applying to the afm
-subprocess only. The `GOGA_PROFILE` export makes the effective profile inheritable: pipeline
+The runner reads `AFM_DIR`, `GOGA_EXTRA_ENV`, `GOGA_PROFILE` and
+`GOGA_HOME_PROFILES`. It prepares the launch environment after compilation
+so wrapped Claude checks can use the same credentials as AFM. A damaged CLI
+payload stops the run before any events fire. The runner passes the composed
+layer to `run_flow` as `env` and leaves the process environment untouched.
+
+The `GOGA_PROFILE` export makes the effective profile inheritable: pipeline
 stages and any build invoked inside the runtime pick the same profile up through its env
 channel with no additional options (the workflow travels via `GOGA_WORKFLOW` of the launch
 environment). Keys of the composed base and the CLI entries colliding with the engine set —
